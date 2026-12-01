@@ -142,7 +142,7 @@ sed -i -e "s#^API_DOMAIN=.*#API_DOMAIN=$API_DOMAIN#" \
 
 | 變數 | 沒有設定時 |
 | --- | --- |
-| `LINE_CHANNEL_ACCESS_TOKEN`、`LINE_CHANNEL_SECRET` | LINE 通知只記錄為「模擬」，webhook 一律拒收。其餘功能正常 |
+| `LINE_CHANNEL_ACCESS_TOKEN`、`LINE_CHANNEL_SECRET` | LINE 通知不會送出：尚未綁定群組或個人時記錄為「略過」，已綁定但沒有金鑰時記錄為「模擬」；webhook 一律拒收。其餘功能正常 |
 | `SMTP_HOST`、`SMTP_PORT`、`SMTP_USERNAME`、`SMTP_PASSWORD`、`SMTP_FROM` | 通報表單不提供 Email 欄位與進度訂閱，已訂閱者的進度信只記錄為「模擬」，不寄出。寄信一律 TLS（465 隱含 TLS，其餘埠 STARTTLS） |
 | `CWA_API_KEY` | 雨量、天氣特報、雷達圖層顯示「尚未設定金鑰」（[氣象資料開放平台](https://opendata.cwa.gov.tw/)免費申請） |
 | `TDX_CLIENT_ID`、`TDX_CLIENT_SECRET` | 路況 CCTV、路況消息圖層不可用（[TDX](https://tdx.transportdata.tw/) 會員申請） |
@@ -155,6 +155,8 @@ sed -i -e "s#^API_DOMAIN=.*#API_DOMAIN=$API_DOMAIN#" \
 | `AUTH_FORCE_PASSWORD_CHANGE` | `true`（`docker-compose.prod.yml` 的預設）：管理者建立或重設的帳號須於下次登入變更密碼 |
 | `AUTH_TOKEN_HOURS`、`AUTH_IDLE_MINUTES`、`AUTH_MAX_FAILED_ATTEMPTS`、`AUTH_LOCK_MINUTES` | `12`、`30`、`5`、`15` |
 | `API_HOST_PORT`、`WEB_HOST_PORT` | `8000`、`3000`（只綁 `127.0.0.1`）；主機上已被占用時更改 |
+| `HTTP_PORT`、`HTTPS_PORT` | `80`、`443`（內附 Caddy 對外的連接埠）。方式 A（`api.<網域>`）須使用 443；改用其他連接埠時，`NEXT_PUBLIC_API_BASE_URL`、`WEB_PUBLIC_BASE_URL`、`API_PUBLIC_BASE_URL`、`CORS_ORIGINS` 都要寫出連接埠 |
+| `TLS_CERT_DIR` | `./deploy/certs`（使用自備憑證時，憑證檔所在目錄） |
 
 水利署、內政部、水保署、台電、南投縣資料開放平台不需金鑰。
 
@@ -277,15 +279,32 @@ curl -s -o /dev/null -w '%{http_code}\n' $A/openapi.json    # 404：正式模式
 | 照片（`media_data` volume） | 民眾與承辦上傳的照片 |
 | `.env` | 特別是 **`DATA_ENCRYPTION_KEY`** 與 `REPORTER_HASH_SALT`。沒有金鑰，備份中的聯絡資料無法解密。與資料庫備份**分開**、以離線或機關的密鑰保管方式存放 |
 
+先建立只有維運人員能存取的備份目錄（只需一次）：
+
 ```bash
+sudo install -d -m 700 -o "$USER" /var/backups/aidflow
+```
+
+存成 `/usr/local/bin/aidflow-backup`（`chmod 700`）：
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
 cd /opt/aidflow
-D=/var/backups/aidflow/$(date +%Y%m%d-%H%M%S); mkdir -p -m 700 "$D"      # /var/backups/aidflow 須先建立並限維運人員存取
+D=/var/backups/aidflow/$(date +%Y%m%d-%H%M%S); mkdir -p -m 700 "$D"
 docker compose exec -T db pg_dump -U resqlink -d resqlink -Fc > "$D/db.dump"
 docker compose exec -T api tar -C /app/media -czf - . > "$D/media.tar.gz"
 docker compose exec -T db pg_restore --list < "$D/db.dump" > /dev/null && gzip -t "$D/media.tar.gz" && echo "backup ok: $D"
 ```
 
-排入 cron 每日執行（災害期間建議每小時），複製到另一台主機，並依機關的保存規定刪除舊備份。備份含個資，需加密或限制存取。
+以同一位維運人員的 `crontab -e` 排入每日執行（災害期間建議每小時）：
+
+```cron
+30 2 * * * /usr/local/bin/aidflow-backup >> /var/backups/aidflow/backup.log 2>&1
+```
+
+備份完成後複製到另一台主機，並依機關的保存規定刪除舊備份。備份含個資，需加密或限制存取。
 
 還原（新主機先完成第 2–4 節，但使用**備份的 `.env`**，不要重新產生密鑰）：
 

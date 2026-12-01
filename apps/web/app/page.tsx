@@ -92,7 +92,7 @@ export default function HomePage() {
         <div className="px-4 py-5 sm:pointer-events-none sm:absolute sm:inset-0 sm:flex sm:items-center sm:px-8 sm:py-0">
           <div className="af-hero-card-sm w-full max-w-[560px] sm:pointer-events-auto sm:mx-0 sm:ml-[max(0px,calc((100vw-1200px)/2))] sm:p-6">
             <h1 className="text-[30px] font-bold leading-tight text-[var(--ink)] sm:text-[36px]">看到災情，馬上通報</h1>
-            <p className="mt-2 text-[17px] leading-relaxed text-[var(--ink-2)] sm:text-[18px]">免登入、免註冊。通報會即時通知縣府承辦人員，您可以在災情地圖上追蹤處理進度。</p>
+            <p className="mt-2 text-[17px] leading-relaxed text-[var(--ink-2)] sm:text-[18px]">免登入、免註冊。通報會送到縣府承辦人員的後台審核，您可以在災情地圖上追蹤處理進度。</p>
             <p className="mt-3 rounded-md border px-3 py-2 text-[16px] font-medium" style={{ borderColor: "#fecdca", background: "#fef3f2", color: "#b42318" }}>
               危及生命請先撥打 <a href="tel:119" className="-my-1 inline-block px-1 py-1 font-bold underline">119</a>
             </p>

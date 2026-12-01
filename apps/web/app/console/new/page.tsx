@@ -123,7 +123,7 @@ export default function NewPlatformPage() {
           <div className="mt-5 rounded-md bg-[var(--surface-2)] p-4 text-[15px] text-[var(--ink-2)]">
             <div className="font-semibold text-[var(--ink)]">接下來</div>
             <ol className="mt-1 list-decimal space-y-1 pl-5">
-              <li>在政府管理後台綁定縣府 LINE 群組，新通報才會即時通知承辦人員。</li>
+              <li>在政府管理後台綁定縣府 LINE 群組，新通報才會即時通知承辦人員（需已設定 LINE 金鑰）。</li>
               <li>將嵌入地圖放到縣府網站：<code className="rounded bg-white px-1.5 py-0.5 text-[13px]">{`<iframe src="${created.embed_url}" width="100%" height="560" style="border:0" loading="lazy" title="災情地圖"></iframe>`}</code></li>
             </ol>
           </div>

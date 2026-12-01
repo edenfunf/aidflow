@@ -115,3 +115,8 @@ test("the report form promises nothing the installation may not do", () => {
   assert.match(text, /email_notifications === true/); // no SMTP, no e-mail field, no subscription
   assert.match(text, /notify_opt_in: subscribed &&/);
 });
+
+test("the home page does not promise an instant notification", () => {
+  const { text } = sources.find((s) => s.file === path.join("app", "page.tsx"));
+  assert.doesNotMatch(text, /即時通知|立即通知|會收到通知/); // a LINE group may not be bound
+});

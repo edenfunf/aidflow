@@ -416,7 +416,7 @@ export default function CaseWorkbenchPage() {
           {/* ── community ── */}
           {c.status === "community_open" ? (
             <Panel title="開放民眾協助處理中" accent="var(--st-community)">
-              <p className="text-[15px] text-[var(--ink-2)]">民眾網站的案件頁已顯示「我來協助處理」。有民眾上傳處理完成照片時，LINE 群組會收到通知，案件會移到「待確認完成」。</p>
+              <p className="text-[15px] text-[var(--ink-2)]">民眾網站的案件頁已顯示「我來協助處理」。有民眾上傳處理完成照片時，案件會移到「待確認完成」；已綁定 LINE 時群組也會收到通知。</p>
               {officer ? (
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button type="button" className="af-btn af-btn-secondary" disabled={Boolean(busy)} onClick={() => window.confirm("確認已由其他方式處理完成並結案？") && run("close", () => api.transitionCase(c.id, { status: "closed", note: "承辦人員確認已處理完成" }), "已結案並自地圖撤除。")}>

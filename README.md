@@ -97,7 +97,7 @@ API 啟動時自動執行 Alembic migration；資料庫沒有任何帳號時，�
 
 | 管道 | 用途 | 設定 | 未設定時 |
 |---|---|---|---|
-| LINE Messaging API | 新通報／待審核／民眾回報已處理 → 縣府 LINE 群組與個人接收者 | `LINE_CHANNEL_ACCESS_TOKEN`、`LINE_CHANNEL_SECRET`（webhook `/v1/line/webhook`） | 記錄為「模擬」 |
+| LINE Messaging API | 新通報／待審核／民眾回報已處理 → 縣府 LINE 群組與個人接收者 | `LINE_CHANNEL_ACCESS_TOKEN`、`LINE_CHANNEL_SECRET`（webhook `/v1/line/webhook`） | 不送出，記錄為「略過」（未綁定）或「模擬」 |
 | Email（SMTP） | 案件進度通知訂閱的民眾，附取消連結 | `SMTP_*` | 通報表單不提供 Email 與訂閱；已訂閱者記錄為「模擬」 |
 | EMIC | 上報案件 | `EMIC_SUBMIT_URL`、`EMIC_API_TOKEN`；欄位對照見 `app/domain/emic.py`（暫定） | 人工登錄模式：承辦回填 EMIC 案號與狀態 |
 
