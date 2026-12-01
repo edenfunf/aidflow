@@ -1,0 +1,13 @@
+# bandit configuration for the API code base.
+#
+#   bandit -c apps/api/bandit.yaml -r apps/api client scripts
+#
+# One rule is scoped, none is switched off:
+# B101 (assert used) is skipped for the pytest suite only. pytest tests are
+# written with assert statements by design; the suite is never part of the
+# runtime image (apps/api/.dockerignore) and is never run with python -O.
+# Application code under app/ is still checked for B101.
+assert_used:
+  skips:
+    - "*/tests/*.py"
+    - "*/tests/**/*.py"

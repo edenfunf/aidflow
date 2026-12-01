@@ -1,0 +1,61 @@
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+.DS_Store
+
+# Node / Next.js (apps/web)
+node_modules/
+.next/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Local docker compose override (keep the .example, ignore the real one)
+docker-compose.override.yml
+
+# Secrets / credentials (never commit)
+*.pem
+*.key
+secrets.*
+.secrets/
+secrets/*
+!secrets/README.md
+
+# Editor / OS
+.vscode/
+.idea/
+*.log
+Thumbs.db
+# Microsoft Office lock files (carry the editing user's account name)
+~$*
+
+# TypeScript incremental build state
+tsconfig.tsbuildinfo
+
+# Internal AI tooling config and browser-tool output (console logs, page
+# snapshots of the admin UI) — never ship
+.claude/
+.playwright-mcp/
+
+# Uploaded citizen photos and cached upstream files (never commit, never ship)
+apps/api/media/
+
+# generated at build time from node_modules (scripts/copy-maplibre-worker.mjs)
+apps/web/public/maplibre-gl-worker.js
+
+# TLS certificates used by the reverse proxy container (docker-compose.prod.yml)
+deploy/certs/
+# the operator's own copy of a deploy/ file (git pull never touches it)
+deploy/local/
+
+# docs/ 只收系統架構文件與安裝手冊；其他交付文件留在本機，不隨程式碼發佈
+docs/*
+!docs/architecture.md
+!docs/INSTALL.md

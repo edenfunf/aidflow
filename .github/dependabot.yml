@@ -1,0 +1,61 @@
+version: 2
+
+# Every entry waits 7 days before proposing a freshly published release
+# (cooldown), so a compromised or yanked release is not pulled in on day one.
+# Security updates are not delayed by the cooldown.
+updates:
+  # GitHub Actions workflows (keeps the SHA pins in ci.yml current)
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Frontend (Next.js)
+  - package-ecosystem: "npm"
+    directory: "/apps/web"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    # one pull request for all minor/patch bumps, so the open-PR limit is not
+    # used up by small updates (which silently stops new version PRs)
+    groups:
+      web-minor-patch:
+        update-types: ["minor", "patch"]
+    ignore:
+      # major upgrades of these are migrations, done by hand
+      - dependency-name: "next"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "tailwindcss"
+        update-types: ["version-update:semver-major"]
+
+  # Backend (FastAPI)
+  - package-ecosystem: "pip"
+    directory: "/apps/api"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    groups:
+      api-minor-patch:
+        update-types: ["minor", "patch"]
+
+  # Base images of the two Dockerfiles
+  - package-ecosystem: "docker"
+    directory: "/apps/api"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: "docker"
+    directory: "/apps/web"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7

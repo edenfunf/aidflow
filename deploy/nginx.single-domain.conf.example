@@ -1,0 +1,57 @@
+# One host name: /v1/* goes to the API, everything else to the site (method B
+# in docs/INSTALL.md). Copy to /etc/nginx/conf.d/aidflow.conf instead of
+# nginx.conf.example, replace the host name and certificate paths, then
+# "nginx -t" and reload. The applications set their own security headers
+# (HSTS, CSP, …): do not add them again here.
+
+# Only when another proxy / WAF stands in front of this server: its address.
+# $remote_addr below then becomes the visitor's address.
+# set_real_ip_from  192.0.2.10/32;
+# real_ip_header    X-Forwarded-For;
+# real_ip_recursive on;
+
+# the path without its query string (the unsubscribe link carries a token)
+log_format aidflow '$remote_addr [$time_local] "$request_method $uri" $status $body_bytes_sent $request_time';
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name aidflow.example.gov.tw;
+    access_log /var/log/nginx/aidflow.access.log aidflow;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name aidflow.example.gov.tw;
+    server_tokens off;
+    access_log /var/log/nginx/aidflow.access.log aidflow;
+
+    ssl_certificate     /etc/nginx/tls/aidflow-fullchain.pem;
+    ssl_certificate_key /etc/nginx/tls/aidflow-privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
+    # the API
+    location /v1/ {
+        # a community report carries up to three photos of 8 MB; the API
+        # applies the exact limits itself
+        client_max_body_size 32m;
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_read_timeout 120s;
+        proxy_set_header Host              $host;
+        # replaced, never appended: the API reads the last entry
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # the site
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}

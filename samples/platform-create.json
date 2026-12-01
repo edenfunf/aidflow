@@ -1,0 +1,8 @@
+{
+  "name": "115 年 0903 豪雨",
+  "hazards": ["typhoon", "heavy_rain", "landslide", "flood"],
+  "county": "南投縣",
+  "towns": ["仁愛鄉"],
+  "cluster_policy": { "required_unique_reporters": 2, "radius_meters": 150, "time_window_minutes": 120 },
+  "publish": true
+}

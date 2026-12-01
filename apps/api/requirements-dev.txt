@@ -1,0 +1,8 @@
+# development / CI only — not installed into the runtime image
+-r requirements.txt
+pytest==9.1.1
+# starlette >= 1.x: its TestClient deprecates httpx in favour of httpx2
+# (the API itself keeps httpx for outbound calls)
+httpx2==2.16.2
+# scripts/validate_schemas.py
+jsonschema==4.26.0

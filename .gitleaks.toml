@@ -1,0 +1,9 @@
+# gitleaks configuration (https://github.com/gitleaks/gitleaks): the default rules plus
+# the two example values below. They are documentation values, not credentials.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "demo scenario id and documented example device id (not credentials)"
+regexTarget = "match"
+regexes = ['''nantou-2026-heavy-rain(-test)?''', '''d3b07384d113edec49eaa6238ad5ff00''']

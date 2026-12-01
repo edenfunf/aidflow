@@ -1,0 +1,134 @@
+services:
+  db:
+    # The tag follows the 16.x security releases (docker compose pull db).
+    image: postgres:16
+    container_name: aidflow-db
+    environment:
+      POSTGRES_USER: resqlink
+      # Set in .env (see .env.example); compose refuses to start without it so
+      # no credential ever lives in this file.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (see .env.example)}
+      POSTGRES_DB: resqlink
+    ports:
+      # Published on the loopback interface only (host psql / tooling). Never
+      # publish the database on all interfaces: the api service reaches it as
+      # db:5432 over the compose network.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U resqlink -d resqlink"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: ./apps/api
+    container_name: aidflow-api
+    environment:
+      DATABASE_URL: postgresql+psycopg://resqlink:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (see .env.example)}@db:5432/resqlink
+      APP_NAME: AidFlow API
+      APP_VERSION: 1.0.0
+      # Development by default. A production install adds
+      # docker-compose.prod.yml (see docs/INSTALL.md), which fixes this to
+      # production: the API then refuses to start with development settings
+      # (missing secrets, AUTH_REQUIRED=false, CORS *).
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      AUTH_REQUIRED: ${AUTH_REQUIRED:-true}
+      AUTH_SECRET: ${AUTH_SECRET:-}
+      AUTH_TOKEN_HOURS: ${AUTH_TOKEN_HOURS:-12}
+      AUTH_IDLE_MINUTES: ${AUTH_IDLE_MINUTES:-30}
+      AUTH_FORCE_PASSWORD_CHANGE: ${AUTH_FORCE_PASSWORD_CHANGE:-false}
+      AUTH_MAX_FAILED_ATTEMPTS: ${AUTH_MAX_FAILED_ATTEMPTS:-5}
+      AUTH_LOCK_MINUTES: ${AUTH_LOCK_MINUTES:-15}
+      INITIAL_ADMIN_USERNAME: ${INITIAL_ADMIN_USERNAME:-admin}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
+      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:-}
+      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
+      RATE_LIMIT_REPORTS_PER_MINUTE: ${RATE_LIMIT_REPORTS_PER_MINUTE:-10}
+      RATE_LIMIT_UPLOADS_PER_MINUTE: ${RATE_LIMIT_UPLOADS_PER_MINUTE:-30}
+      RATE_LIMIT_LOGIN_PER_MINUTE: ${RATE_LIMIT_LOGIN_PER_MINUTE:-10}
+      RATE_LIMIT_LAYERS_PER_MINUTE: ${RATE_LIMIT_LAYERS_PER_MINUTE:-60}
+      RATE_LIMIT_PUBLIC_GET_PER_MINUTE: ${RATE_LIMIT_PUBLIC_GET_PER_MINUTE:-3000}
+      RATE_LIMIT_MEDIA_PER_MINUTE: ${RATE_LIMIT_MEDIA_PER_MINUTE:-6000}
+      RATE_LIMIT_REPORTS_PLATFORM_PER_MINUTE: ${RATE_LIMIT_REPORTS_PLATFORM_PER_MINUTE:-0}
+      MAX_BODY_BYTES: ${MAX_BODY_BYTES:-1048576}
+      MAX_PUBLIC_BODY_BYTES: ${MAX_PUBLIC_BODY_BYTES:-65536}
+      PUBLIC_CACHE_SECONDS: ${PUBLIC_CACHE_SECONDS:-10}
+      # Only true behind a reverse proxy that sets X-Forwarded-For itself.
+      # This file publishes the API port directly, so keep it false here:
+      # otherwise clients can forge their address and bypass the rate limits.
+      TRUST_FORWARDED_FOR: ${TRUST_FORWARDED_FOR:-false}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      DEMO_MODE: ${DEMO_MODE:-false}
+      DEMO_KEEP_GENERATED: ${DEMO_KEEP_GENERATED:-1}
+      WEB_PUBLIC_BASE_URL: ${WEB_PUBLIC_BASE_URL:-http://localhost:3000}
+      API_PUBLIC_BASE_URL: ${API_PUBLIC_BASE_URL:-http://localhost:8000}
+      REPORTER_HASH_SALT: ${REPORTER_HASH_SALT:-}
+      CLUSTER_REQUIRED_UNIQUE_REPORTERS: ${CLUSTER_REQUIRED_UNIQUE_REPORTERS:-2}
+      CLUSTER_RADIUS_METERS: ${CLUSTER_RADIUS_METERS:-100}
+      CLUSTER_TIME_WINDOW_MINUTES: ${CLUSTER_TIME_WINDOW_MINUTES:-60}
+      MEDIA_ROOT: /app/media
+      CWA_API_KEY: ${CWA_API_KEY:-}
+      NCDR_CAP_FEED_URL: ${NCDR_CAP_FEED_URL:-}
+      WRA_API_BASE: ${WRA_API_BASE:-https://opendata.wra.gov.tw/api/v2}
+      NANTOU_CKAN_BASE: ${NANTOU_CKAN_BASE:-https://data.nantou.gov.tw/api/3/action}
+      ARDSWC_ALERT_URL: ${ARDSWC_ALERT_URL:-https://ls.ardswc.gov.tw/api/LandSlideAlertOpenData}
+      OFFICIAL_FILE_CACHE_DAYS: ${OFFICIAL_FILE_CACHE_DAYS:-7}
+      OFFICIAL_DATA_CACHE_SECONDS: ${OFFICIAL_DATA_CACHE_SECONDS:-300}
+      OFFICIAL_DATA_TIMEOUT_SECONDS: ${OFFICIAL_DATA_TIMEOUT_SECONDS:-12}
+      OFFICIAL_DATA_PUBLIC_WAIT_SECONDS: ${OFFICIAL_DATA_PUBLIC_WAIT_SECONDS:-3}
+      OUTBOUND_REDIRECT_HOSTS: ${OUTBOUND_REDIRECT_HOSTS:-}
+      CWA_RADAR_IMAGE_HOSTS: ${CWA_RADAR_IMAGE_HOSTS:-cwaopendata.s3.ap-northeast-1.amazonaws.com}
+      LINE_CHANNEL_ACCESS_TOKEN: ${LINE_CHANNEL_ACCESS_TOKEN:-}
+      LINE_CHANNEL_SECRET: ${LINE_CHANNEL_SECRET:-}
+      LINE_BIND_CODE_MINUTES: ${LINE_BIND_CODE_MINUTES:-30}
+      LINE_BIND_MAX_FAILED_ATTEMPTS: ${LINE_BIND_MAX_FAILED_ATTEMPTS:-5}
+      LINE_WEBHOOK_MAX_AGE_MINUTES: ${LINE_WEBHOOK_MAX_AGE_MINUTES:-10}
+      LINE_NEW_REPORT_PUSH_LIMIT: ${LINE_NEW_REPORT_PUSH_LIMIT:-20}
+      LINE_NEW_REPORT_PUSH_WINDOW_SECONDS: ${LINE_NEW_REPORT_PUSH_WINDOW_SECONDS:-600}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-AidFlow <no-reply@localhost>}
+      EMAIL_MAX_PER_ADDRESS_PER_HOUR: ${EMAIL_MAX_PER_ADDRESS_PER_HOUR:-10}
+      EMAIL_MAX_PER_ADDRESS_PER_DAY: ${EMAIL_MAX_PER_ADDRESS_PER_DAY:-30}
+      EMIC_SUBMIT_URL: ${EMIC_SUBMIT_URL:-}
+      EMIC_API_TOKEN: ${EMIC_API_TOKEN:-}
+      TDX_CLIENT_ID: ${TDX_CLIENT_ID:-}
+      TDX_CLIENT_SECRET: ${TDX_CLIENT_SECRET:-}
+    ports:
+      # loopback only; put a TLS reverse proxy in front for anything else
+      - "127.0.0.1:${API_HOST_PORT:-8000}:8000"
+    volumes:
+      # citizen / agency photos (metadata lives in Postgres, bytes here)
+      - media_data:/app/media
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ./apps/web
+      args:
+        # Inlined into the client bundle at build time. Empty = derived from
+        # the page's own address: http://localhost:8000 on localhost, else
+        # https://api.<host>. Rebuild the web image after changing it.
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-}
+        EMBED_ALLOWED_ORIGINS: ${EMBED_ALLOWED_ORIGINS:-}
+    container_name: aidflow-web
+    environment:
+      # server-side existence check (real 404 for an unknown platform or case):
+      # inside this network the API is reached by its service name
+      API_INTERNAL_BASE_URL: ${API_INTERNAL_BASE_URL:-http://api:8000}
+      # operator's contact in /.well-known/security.txt (404 when empty)
+      SECURITY_CONTACT: ${SECURITY_CONTACT:-}
+    ports:
+      - "127.0.0.1:${WEB_HOST_PORT:-3000}:3000"
+    depends_on:
+      - api
+
+volumes:
+  postgres_data:
+  media_data:

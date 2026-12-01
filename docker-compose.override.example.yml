@@ -1,0 +1,8 @@
+# Local override for when host port 3000 is taken: copy to docker-compose.override.yml.
+# Compose appends list fields, so `!override` (v2.24+) is needed to replace ports rather than bind both.
+# Keep the 127.0.0.1 prefix: without it the port is published on every network
+# interface of the machine.
+services:
+  web:
+    ports: !override
+      - "127.0.0.1:3001:3000"

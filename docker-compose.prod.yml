@@ -1,0 +1,56 @@
+# Production settings on top of docker-compose.yml. See docs/INSTALL.md.
+# In .env:  COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
+# (then plain "docker compose …" commands use both files; needs Compose 2.24.4+)
+
+x-service: &service
+  # come back after a crash and after a reboot of the server
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "20m"
+      max-file: "10"
+
+services:
+  db:
+    <<: *service
+    # reachable from the other containers only
+    ports: !reset []
+
+  api:
+    <<: *service
+    environment:
+      ENVIRONMENT: production
+      # accounts created or reset by an administrator choose their own password
+      AUTH_FORCE_PASSWORD_CHANGE: ${AUTH_FORCE_PASSWORD_CHANGE:-true}
+
+  web:
+    <<: *service
+
+  # TLS reverse proxy. Started only with COMPOSE_PROFILES=proxy; leave that
+  # out when the server already runs its own proxy (deploy/nginx.conf.example).
+  proxy:
+    <<: *service
+    image: caddy:2.11.9-alpine
+    container_name: aidflow-proxy
+    profiles: ["proxy"]
+    environment:
+      WEB_DOMAIN: ${WEB_DOMAIN:-}
+      API_DOMAIN: ${API_DOMAIN:-}
+      # empty = automatic certificates; otherwise a whole "tls …" line
+      CADDY_TLS: ${CADDY_TLS:-}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ${CADDYFILE:-./deploy/Caddyfile}:/etc/caddy/Caddyfile:ro
+      - ${TLS_CERT_DIR:-./deploy/certs}:/certs:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+      - api
+
+volumes:
+  caddy_data:
+  caddy_config:
