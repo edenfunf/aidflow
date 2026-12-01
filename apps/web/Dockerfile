@@ -1,7 +1,7 @@
 # Node.js 24 is the active LTS line (supported until 2028-04). The tag is
 # pinned to an exact release so a rebuild cannot silently change the runtime;
 # raise both FROM lines together when a 24.x security release is published.
-FROM node:24.22.3-alpine3.24 AS deps
+FROM node:26.13.1-alpine3.24 AS deps
 WORKDIR /app
 # The lockfile is mandatory: without it the build fails instead of resolving
 # floating versions. --ignore-scripts: nothing the Next.js build needs has an
@@ -25,7 +25,7 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV NEXT_OUTPUT=standalone
 RUN npm run build
 
-FROM node:24.22.3-alpine3.24 AS runner
+FROM node:26.13.1-alpine3.24 AS runner
 WORKDIR /app
 # Apply the Alpine security updates published since the base image was built,
 # and remove the package managers: the server only ever runs `node server.js`,
