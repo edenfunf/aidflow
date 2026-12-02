@@ -8,11 +8,11 @@
 # All of them (and pillow 13, pydantic-settings 2.16) need Python >= 3.11.
 fastapi==0.165.0
 starlette==1.10.0
-uvicorn[standard]==0.38.0
-pydantic==2.12.4
+uvicorn[standard]==0.54.0
+pydantic==2.14.4
 pydantic-settings==2.16.3
-sqlalchemy==2.0.44
-alembic==1.17.1
+sqlalchemy==2.1.9
+alembic==1.20.1
 # the binary wheel bundles its own libpq and OpenSSL; keep it current
 psycopg[binary]==3.3.9
 httpx==0.28.1
