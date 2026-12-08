@@ -11,21 +11,21 @@
     "prebuild": "node scripts/copy-maplibre-worker.mjs"
   },
   "dependencies": {
-    "maplibre-gl": "^6.14.0",
+    "maplibre-gl": "^6.20.0",
     "next": "^15.5.29",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@types/node": "20.16.11",
-    "@types/react": "^19.3.0",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "autoprefixer": "10.4.20",
-    "postcss": "8.5.30",
+    "autoprefixer": "10.7.1",
+    "postcss": "8.5.34",
     "tailwindcss": "3.4.19",
     "typescript": "5.6.3"
   },
   "overrides": {
-    "postcss": "8.5.30"
+    "postcss": "8.5.34"
   }
 }
