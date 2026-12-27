@@ -21,11 +21,12 @@ import { portalHref, routeSlug } from "@/lib/safeUrl";
 
 import { Icon } from "@/components/portal/Civic";
 import { groupChoices, nextCaption, receiptMessage, REVIEW_STEP, steps, validatePhotos } from "@/lib/citizenReport";
+import { outsideCounty } from "@/lib/countyArea";
 import { requestLocation } from "@/lib/reportLocation";
 
 const PickerMap = dynamic(() => import("@/components/PickerMap"), { ssr: false, loading: () => <Skeleton className="h-full w-full" /> });
 
-type GeoState = "idle" | "locating" | "ok" | "denied" | "manual";
+type GeoState = "idle" | "locating" | "ok" | "denied" | "manual" | "outside";
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/;
 
@@ -56,6 +57,8 @@ function ReportForm({ slug, restart }: { slug: string; restart: () => void }) {
   const [point, setPoint] = useState<[number, number] | null>(null);
   const [geo, setGeo] = useState<GeoState>("idle");
   const [accuracy, setAccuracy] = useState<number | null>(null);
+  // a position the phone gave that is not in the county: used only if the reporter says so
+  const [away, setAway] = useState<{ point: [number, number]; accuracy: number } | null>(null);
   const [matches, setMatches] = useState<NearbyReport[]>([]);
   const [checking, setChecking] = useState(false);
   const [lookupFailed, setLookupFailed] = useState(false);
@@ -103,6 +106,7 @@ function ReportForm({ slug, restart }: { slug: string; restart: () => void }) {
 
   function clearPoint() {
     cancelLocation.current?.();
+    setAway(null);
     setGeo("idle");
     setPoint(null);
     setAccuracy(null);
@@ -112,6 +116,7 @@ function ReportForm({ slug, restart }: { slug: string; restart: () => void }) {
 
   function locate() {
     cancelLocation.current?.();
+    setAway(null);
     setGeo("locating");
     cancelLocation.current = requestLocation(navigator.geolocation, (coords) => {
       if (!coords) {
@@ -119,10 +124,33 @@ function ReportForm({ slug, restart }: { slug: string; restart: () => void }) {
         return;
       }
       setMapOpen(true);
-      setPoint([coords.latitude, coords.longitude]);
+      const here: [number, number] = [coords.latitude, coords.longitude];
+      if (outsideCounty(platform?.county_boundary, here[0], here[1])) {
+        // reporting for somewhere else, or testing from the office: do not pin the wrong place
+        setAway({ point: here, accuracy: Math.round(coords.accuracy) });
+        setGeo("outside");
+        return;
+      }
+      setPoint(here);
       setAccuracy(Math.round(coords.accuracy));
       setGeo("ok");
     });
+  }
+
+  // the map opening below must not push the explanation off a phone screen
+  const awayNotice = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (geo !== "outside") return;
+    const timer = window.setTimeout(() => awayNotice.current?.scrollIntoView({ block: "start" }), 60);
+    return () => window.clearTimeout(timer);
+  }, [geo]);
+
+  function acceptAway() {
+    if (!away) return;
+    setPoint(away.point);
+    setAccuracy(away.accuracy);
+    setGeo("ok");
+    setAway(null);
   }
 
   // no mail server: the e-mail field and the subscription are not shown, and nothing of them is sent
@@ -180,6 +208,8 @@ function ReportForm({ slug, restart }: { slug: string; restart: () => void }) {
     }
   }
 
+  const countyName = platform?.county ?? "本縣";
+  const pointOutside = Boolean(point && outsideCounty(platform?.county_boundary, point[0], point[1]));
   const categoryName = platform?.report_categories.find((c) => c.key === category)?.label;
 
   const center = point ?? platform?.map.center ?? [23.91, 120.69];
@@ -412,6 +442,12 @@ function ReportForm({ slug, restart }: { slug: string; restart: () => void }) {
             <div aria-live="polite">
               {geo === "locating" && <div className="c-notice">手機若詢問能否使用位置，請按「允許」。<button type="button" className="c-link" onClick={clearPoint}>取消定位</button></div>}
               {geo === "denied" && <div className="c-notice">{point ? "沒能重新定位，已保留原位置。" : "手機無法定位。請直接在下方寫地點，或從地圖選擇。"}</div>}
+              {geo === "outside" && <div ref={awayNotice} className="c-notice scroll-mt-24" role="alert">
+                <strong>您現在的位置不在{countyName}。</strong>
+                <p>請在下方地圖點災情發生的地方，或直接寫地點。{point ? "已保留您先前標的位置。" : ""}</p>
+                <button type="button" className="c-link" onClick={acceptAway}>災情就在我現在的位置</button>
+              </div>}
+              {pointOutside && geo === "manual" && <div className="c-notice">標出的位置不在{countyName}，請確認有沒有點錯。確定沒錯可以繼續通報。</div>}
               {point && <div className="c-point"><span>{geo === "ok" ? `已定位，誤差約 ${accuracy ?? "?"} 公尺` : "已在地圖上標出地點"}</span><button type="button" className="c-link" onClick={clearPoint}>清除圖釘</button></div>}
             </div>
             <label className="c-field">地點或附近地標（選填）
@@ -426,6 +462,7 @@ function ReportForm({ slug, restart }: { slug: string; restart: () => void }) {
                 <PickerMap center={center} zoom={point ? 15 : platform.map.zoom ?? 11} point={point}
                   accuracy={geo === "ok" ? accuracy : null} color={categoryHex(category)} onPick={(lat,lon) => {
                     cancelLocation.current?.();
+                    setAway(null);
                     setPoint([lat,lon]);
                     setGeo("manual");
                   }}/>
@@ -479,7 +516,7 @@ function ReportForm({ slug, restart }: { slug: string; restart: () => void }) {
           {step === 3 && <>
             <p className="c-lead">往下看完，再按「{confirmed ? "確認送出補充資料" : "確認送出"}」。</p>
             {viewRow("災情類別",categoryName,0)}
-            {viewRow("發生地點",<>{point && (geo === "ok" ? "已用手機定位" : "已在地圖上標記")}{point && address.trim() ? " · " : ""}{address.trim() || (!point ? "尚未提供" : "")}</>,1)}
+            {viewRow("發生地點",<>{point && (geo === "ok" ? "已用手機定位" : "已在地圖上標記")}{pointOutside && `（不在${countyName}）`}{point && address.trim() ? " · " : ""}{address.trim() || (!point ? "尚未提供" : "")}</>,1)}
             {!hasPlace && <div className="c-notice">沒填地點，承辦人員可能找不到現場。可以按「修改」補上地標，或直接送出。</div>}
             {selected && <p className="c-point">補充同一災點　{selected.town} {selected.category_label} · {fmtAgo(selected.last_reported_at)}</p>}
             {viewRow("照片和說明",<>{files.length ? `${files.length} 張照片` : "沒有照片"}{description.trim() && <span className="block whitespace-pre-wrap">{description.trim()}</span>}</>,2)}

@@ -40,7 +40,7 @@ from app.domain.categories import category_label
 from app.schemas.base import RequestModel
 from app.schemas.case import CommunitySubmitResponse, PublicCaseDetail, PublicCaseListResponse
 from app.schemas.feature import LayerResponse, LayerStatusResponse, MapFeatureCollection
-from app.schemas.platform import PublicPlatform, PublicPlatformList
+from app.schemas.platform import PublicPlatformDetail, PublicPlatformList
 from app.schemas.report import (
     NearbyRequest,
     NearbyResponse,
@@ -65,6 +65,7 @@ from app.services import (
 from app.services.case_service import CaseActionError
 from app.services.report_service import InvalidCategoryError, PlatformNotAcceptingError
 from app.utils import publiccache, ratelimit
+from app.utils.geo import county_boundary
 
 
 async def _throttle_reads(request: Request) -> None:
@@ -140,9 +141,10 @@ def list_platforms(db: Session = Depends(get_db)) -> dict:
     return {"items": [platform_service.public_config(p) for p in rows], "total": total}
 
 
-@router.get("/platforms/{slug}", response_model=PublicPlatform, summary="Public platform configuration")
+@router.get("/platforms/{slug}", response_model=PublicPlatformDetail, summary="Public platform configuration")
 def get_platform(slug: str, db: Session = Depends(get_db)) -> dict:
-    return platform_service.public_config(_platform(db, slug))
+    platform = _platform(db, slug)
+    return {**platform_service.public_config(platform), "county_boundary": county_boundary(platform.county)}
 
 
 @router.get("/platforms/{slug}/situation", response_model=SituationResponse, summary="Live situation picture")

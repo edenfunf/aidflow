@@ -5,7 +5,10 @@ normalizers are unit-testable offline.
 """
 from __future__ import annotations
 
+import json
 import math
+from functools import lru_cache
+from pathlib import Path
 
 EARTH_RADIUS_M = 6_371_008.8
 
@@ -150,6 +153,47 @@ def mean_point(points: list[tuple[float, float]]) -> tuple[float, float]:
     if n == 0:
         raise ValueError("mean_point of empty list")
     return (sum(p[0] for p in points) / n, sum(p[1] for p in points) / n)
+
+
+# ── county outline ────────────────────────────────────────────────────────
+# Simplified official outlines; source and version are in the file, regenerated
+# by scripts/derive_county_boundaries.py.
+_COUNTY_FILE = Path(__file__).resolve().parents[1] / "data" / "county_boundaries.json"
+# Phone positioning is off by tens to hundreds of metres and the outline is
+# simplified: only a position clearly beyond the line counts as outside.
+# apps/web/lib/countyArea.ts applies the same rule.
+COUNTY_MARGIN_M = 500.0
+
+
+@lru_cache(maxsize=1)
+def _county_outlines() -> dict[str, list[list[list[float]]]]:
+    return json.loads(_COUNTY_FILE.read_text(encoding="utf-8"))["counties"]
+
+
+def county_boundary(county: str | None) -> list[list[list[float]]] | None:
+    """Rings of [lon, lat], or None for a county that is not in the file."""
+    return _county_outlines().get(normalize_admin(county))
+
+
+def outside_county(county: str | None, lat: float, lon: float) -> bool:
+    """True when the position is clearly not in the county. An unknown county
+    has no outside."""
+    rings = county_boundary(county)
+    if not rings:
+        return False
+    # metres east / north of the position; plenty exact at this distance
+    kx, ky = 111_320.0 * math.cos(math.radians(lat)), 110_574.0
+    inside, nearest = False, math.inf
+    for ring in rings:
+        pts = [((x - lon) * kx, (y - lat) * ky) for x, y in ring]
+        for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1]):
+            if (y1 > 0) != (y2 > 0) and x1 - y1 * (x2 - x1) / (y2 - y1) > 0:
+                inside = not inside
+            dx, dy = x2 - x1, y2 - y1
+            length = dx * dx + dy * dy
+            t = max(0.0, min(1.0, -(x1 * dx + y1 * dy) / length)) if length else 0.0
+            nearest = min(nearest, math.hypot(x1 + t * dx, y1 + t * dy))
+    return not inside and nearest > COUNTY_MARGIN_M
 
 
 # ── polyline helpers ─────────────────────────────────────────────────────

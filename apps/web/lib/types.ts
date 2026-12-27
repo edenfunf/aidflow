@@ -47,6 +47,8 @@ export interface PublicPlatform {
   published_at: string | null;
   // the installation can send e-mail: offer progress notifications
   email_notifications?: boolean;
+  // simplified county outline, rings of [lon, lat] (single-platform response only)
+  county_boundary?: [number, number][][] | null;
 }
 
 export interface CountByKey {

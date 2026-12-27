@@ -21,7 +21,7 @@ from app.domain.categories import CATEGORIES, REPORTER_ROLE_KEYS, escalate, loca
 from app.domain.case_states import OPEN_STATUSES
 from app.schemas.report import ReportCreate
 from app.services import cluster_service, notification_service, outbox_service, privacy_service
-from app.utils.geo import TOWN_CENTROIDS, haversine_m, normalize_admin
+from app.utils.geo import TOWN_CENTROIDS, haversine_m, normalize_admin, outside_county
 from app.utils.logsafe import error_trace
 
 logger = logging.getLogger("aidflow.reports")
@@ -96,8 +96,10 @@ def known_town(platform: Platform, town: str | None) -> str | None:
 
 def nearest_town(platform: Platform, lat: float | None, lon: float | None) -> str | None:
     """Assign a township by nearest known town centre within the platform's
-    county. Good enough for filters/statistics; not an authoritative geocode."""
-    if lat is None or lon is None:
+    county. Good enough for filters/statistics; not an authoritative geocode.
+    A position outside the county has no township here: naming the nearest one
+    would send the officers to a place the reporter never meant."""
+    if lat is None or lon is None or outside_county(platform.county, lat, lon):
         return None
     county = normalize_admin(platform.county)
     towns = TOWN_CENTROIDS.get(county)

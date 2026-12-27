@@ -87,6 +87,12 @@ class PublicPlatform(BaseModel):
     email_notifications: bool
 
 
+class PublicPlatformDetail(PublicPlatform):
+    # Simplified county outline, rings of [lon, lat]: the report form checks a
+    # position against it on the device. None when there is no outline.
+    county_boundary: list[list[tuple[float, float]]] | None = None
+
+
 class PublicPlatformList(BaseModel):
     items: list[PublicPlatform]
     total: int

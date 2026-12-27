@@ -189,7 +189,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PublicPlatform"
+                  "$ref": "#/components/schemas/PublicPlatformDetail"
                 }
               }
             }
@@ -10889,6 +10889,176 @@
         ],
         "title": "PublicPlatform",
         "description": "Allowlist for anonymous access. Private configuration stays server-side."
+      },
+      "PublicPlatformDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "county": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "County"
+          },
+          "towns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Towns"
+          },
+          "hazards": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Hazards"
+          },
+          "hazard_labels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Hazard Labels"
+          },
+          "primary_hazard": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Hazard"
+          },
+          "report_categories": {
+            "items": {
+              "$ref": "#/components/schemas/PublicCategory"
+            },
+            "type": "array",
+            "title": "Report Categories"
+          },
+          "reporter_roles": {
+            "items": {
+              "$ref": "#/components/schemas/PublicOption"
+            },
+            "type": "array",
+            "title": "Reporter Roles"
+          },
+          "modules": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Modules"
+          },
+          "layers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Layers"
+          },
+          "map": {
+            "$ref": "#/components/schemas/PlatformMapView"
+          },
+          "cluster_policy": {
+            "$ref": "#/components/schemas/PublicClusterPolicy"
+          },
+          "contacts": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformContact"
+            },
+            "type": "array",
+            "title": "Contacts"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "email_notifications": {
+            "type": "boolean",
+            "title": "Email Notifications"
+          },
+          "county_boundary": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "prefixItems": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "number"
+                      }
+                    ],
+                    "type": "array",
+                    "maxItems": 2,
+                    "minItems": 2
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "County Boundary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "status",
+          "county",
+          "towns",
+          "hazards",
+          "hazard_labels",
+          "primary_hazard",
+          "report_categories",
+          "reporter_roles",
+          "modules",
+          "layers",
+          "map",
+          "cluster_policy",
+          "contacts",
+          "published_at",
+          "email_notifications"
+        ],
+        "title": "PublicPlatformDetail"
       },
       "PublicPlatformList": {
         "properties": {

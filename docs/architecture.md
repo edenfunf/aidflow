@@ -183,3 +183,16 @@ cd apps/api
 python scripts/derive_town_centroids.py    # → scripts/out/town_centroids.json
 python scripts/render_town_centroids.py    # → app/utils/town_centroids.py（路徑固定，不接受參數）
 ```
+
+### 縣市界與縣外定位
+
+`app/data/county_boundaries.json` 也是產生出來的，來源是內政部國土測繪中心「直轄市、縣市界線」（data.gov.tw 7442，版本記在檔案的 `source`），已簡化到約 100 公尺。下載 SHP 壓縮檔後重新產生：
+
+```bash
+cd apps/api
+python scripts/derive_county_boundaries.py <壓縮檔> <版本，例如 1140318>
+```
+
+- 超出縣界 500 公尺以上才算縣外，避免定位誤差誤判縣界邊的民眾。後端 `geo.outside_county` 與前端 `lib/countyArea.ts` 規則相同。
+- 手機定位在縣外時，通報頁先不放圖釘，提醒民眾改點災情發生處；民眾確認後仍可使用該位置，通報不會被擋下。比對在手機上進行。
+- 後端收到縣外座標時照常收件，但不推定鄉鎮（案件地點為「位置待確認」）；民眾自己選的鄉鎮會保留。
