@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 
-from app.domain.categories import CATEGORIES, REPORTER_ROLES
+from app.domain.categories import category_options, CATEGORIES, REPORTER_ROLES
 from app.domain.hazards import HAZARDS, hazard_label
 from app.modules.registry import registry
 
@@ -123,10 +123,7 @@ def compose_profile(
         label=scenario_label(hz),
         county=county,
         towns=tuple(towns or ()),
-        report_categories=tuple(
-            {"key": c, "label": CATEGORIES[c].label, "default_severity": CATEGORIES[c].default_severity}
-            for c in cats
-        ),
+        report_categories=tuple(category_options(cats, county)),
         reporter_roles=tuple({"key": k, "label": v} for k, v in REPORTER_ROLES),
         layers=tuple(layers),
         modules=tuple(module_ids),

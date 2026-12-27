@@ -23,6 +23,7 @@ SAMPLES_DIR = ROOT / "samples"
 
 # (sample filename, schema filename, required?)
 SAMPLE_MAP = [
+    ("report-create-confirmed.json", "report-create.schema.json", True),
     ("report-create.json", "report-create.schema.json", True),
     ("report-create-no-location.json", "report-create.schema.json", True),
     ("platform-create.json", "platform-create.schema.json", True),
@@ -91,7 +92,7 @@ def main() -> int:
             continue
 
         try:
-            Draft202012Validator(schema).validate(data)
+            Draft202012Validator(schema, format_checker=Draft202012Validator.FORMAT_CHECKER).validate(data)
         except ValidationError as e:
             loc = "/".join(str(p) for p in e.absolute_path) or "<root>"
             fail(f"sample invalid: samples/{sample_name} at {loc}: {e.message}")

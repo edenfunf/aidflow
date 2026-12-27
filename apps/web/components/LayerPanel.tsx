@@ -30,7 +30,7 @@ function Row({ keyName, on, onToggle, count, detail, disabled }: { keyName: stri
       onClick={onToggle}
       disabled={disabled}
       aria-pressed={on}
-      className="flex w-full items-center gap-2 rounded px-1.5 py-1 text-left text-xs transition hover:bg-[var(--surface-3)] disabled:cursor-not-allowed disabled:opacity-50"
+      className="flex min-h-11 w-full items-center gap-2 rounded px-1.5 py-1 text-left text-base lg:min-h-9 lg:text-sm transition hover:bg-[var(--surface-3)] disabled:cursor-not-allowed disabled:opacity-50"
       title={detail || undefined}
     >
       <span
@@ -72,7 +72,7 @@ export default function LayerPanel({ enabledLayers, visible, onToggle, counts = 
       )}
       {official.length > 0 && (
         <section>
-          <button type="button" className="af-eyebrow mb-1 flex w-full items-center justify-between" onClick={() => setOfficialOpen((v) => !v)} aria-expanded={officialOpen}>
+          <button type="button" className="af-eyebrow mb-1 flex min-h-11 w-full items-center justify-between" onClick={() => setOfficialOpen((v) => !v)} aria-expanded={officialOpen}>
             <span>
               官方資料 <span className="font-normal normal-case tracking-normal text-[var(--faint)]">{officialOn}/{official.length} 開啟</span>
             </span>
@@ -108,7 +108,7 @@ export default function LayerPanel({ enabledLayers, visible, onToggle, counts = 
             ))}
           </div>
           <div className="mt-1.5 text-[12.5px] leading-snug text-[var(--faint)]">
-            方塊＝正式案件（數字為回報人數）；虛線圓＝尚未成案的多人回報；小圓點＝單筆通報。
+            圖釘代表案件，虛線圓代表已受理的災點，小圓點代表單筆通報。
           </div>
         </section>
       )}

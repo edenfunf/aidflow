@@ -32,7 +32,8 @@ class CaseStatus(str, Enum):
     community_open = "community_open"  # 開放民眾協助處理
     community_submitted = "community_submitted"  # 民眾已上傳處理完成照片，待承辦確認
     closed = "closed"  # 已結案（自公開地圖撤除）
-    dismissed = "dismissed"  # 不成案（誤報／重複）
+    dismissed = "dismissed"  # 不成案（誤報）
+    merged = "merged"  # 僅可由併案操作進入
 
 
 TRANSITIONS: dict[CaseStatus, frozenset[CaseStatus]] = {
@@ -40,11 +41,12 @@ TRANSITIONS: dict[CaseStatus, frozenset[CaseStatus]] = {
                                           CaseStatus.dismissed}),
     CaseStatus.reported_emic: frozenset({CaseStatus.emic_processing, CaseStatus.closed, CaseStatus.pending_review}),
     CaseStatus.emic_processing: frozenset({CaseStatus.closed, CaseStatus.pending_review}),
-    CaseStatus.community_open: frozenset({CaseStatus.community_submitted, CaseStatus.closed,
+    CaseStatus.community_open: frozenset({CaseStatus.community_submitted,
                                           CaseStatus.dismissed, CaseStatus.pending_review}),
     CaseStatus.community_submitted: frozenset({CaseStatus.closed, CaseStatus.community_open,
                                                CaseStatus.pending_review}),
     CaseStatus.closed: frozenset({CaseStatus.pending_review}),
+    CaseStatus.merged: frozenset(),
     CaseStatus.dismissed: frozenset({CaseStatus.pending_review}),
 }
 
@@ -58,7 +60,7 @@ REOPENABLE_STATUSES: frozenset[CaseStatus] = frozenset(
 EMIC_STATUSES: frozenset[CaseStatus] = frozenset({CaseStatus.reported_emic, CaseStatus.emic_processing})
 COMMUNITY_STATUSES: frozenset[CaseStatus] = frozenset({CaseStatus.community_open, CaseStatus.community_submitted})
 OPEN_STATUSES: frozenset[CaseStatus] = frozenset(
-    s for s in CaseStatus if s not in (CaseStatus.closed, CaseStatus.dismissed)
+    s for s in CaseStatus if s not in (CaseStatus.closed, CaseStatus.dismissed, CaseStatus.merged)
 )
 DONE_STATUSES: frozenset[CaseStatus] = frozenset({CaseStatus.closed})
 PENDING_STATUSES: frozenset[CaseStatus] = frozenset({CaseStatus.pending_review})
@@ -73,6 +75,7 @@ PUBLIC_LABELS: dict[CaseStatus, str] = {
     CaseStatus.community_open: "開放民眾協助",
     CaseStatus.community_submitted: "處理完成確認中",
     CaseStatus.closed: "已結案",
+    CaseStatus.merged: "已併案",
     CaseStatus.dismissed: "不成案",
 }
 
@@ -84,6 +87,7 @@ PUBLIC_PHASE: dict[CaseStatus, str] = {
     CaseStatus.community_open: "community",
     CaseStatus.community_submitted: "community",
     CaseStatus.closed: "done",
+    CaseStatus.merged: "merged",
     CaseStatus.dismissed: "dismissed",
 }
 
@@ -95,6 +99,7 @@ TRACK_OF: dict[CaseStatus, str | None] = {
     CaseStatus.community_open: "community",
     CaseStatus.community_submitted: "community",
     CaseStatus.closed: None,
+    CaseStatus.merged: None,
     CaseStatus.dismissed: None,
 }
 

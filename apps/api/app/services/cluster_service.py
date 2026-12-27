@@ -19,7 +19,9 @@ from sqlalchemy import and_, func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.errors import DomainError
 from app.db.models import IncidentCase, Platform, Report, ReportCluster
+from app.domain.case_states import OPEN_STATUSES
 from app.domain.categories import are_similar, max_severity
 from app.services import outbox_service
 from app.utils.geo import bbox_for, haversine_m
@@ -142,7 +144,7 @@ def _open_candidates(
     return list(rows)
 
 
-def _recount(db: Session, cluster: ReportCluster, policy: ClusterPolicy) -> None:
+def recount(db: Session, cluster: ReportCluster, policy: ClusterPolicy) -> None:
     rows = db.execute(
         select(Report.reporter_key, Report.lat, Report.lon, Report.triage_severity, Report.created_at)
         .where(Report.cluster_id == cluster.id, Report.status != "rejected")
@@ -162,8 +164,48 @@ def _recount(db: Session, cluster: ReportCluster, policy: ClusterPolicy) -> None
         cluster.last_reported_at = max(r[4] for r in rows)
 
 
+class StaleMatchError(DomainError):
+    pass
+
+
+# Nearby suggestions use the same coarse positions as the public map. Neither
+# a distance nor a yes/no radius test should disclose a precise house location.
+SUGGESTION_RADIUS_M = 500
+
+
+def suggested_clusters(db: Session, platform_id: uuid.UUID, lat: float, lon: float,
+                       category: str) -> list[ReportCluster]:
+    from app.services.privacy_service import public_coords
+
+    lat, lon = public_coords(lat, lon)
+    lo, left, hi, right = bbox_for(lat, lon, SUGGESTION_RADIUS_M + 150)
+    # Apply visibility before ranking for both suggestions and confirmation.
+    open_cases = select(IncidentCase.id).where(
+        IncidentCase.platform_id == platform_id, IncidentCase.merged_into_id.is_(None),
+        IncidentCase.status.in_([s.value for s in OPEN_STATUSES]),
+    )
+    rows = db.scalars(select(ReportCluster).where(
+        ReportCluster.platform_id == platform_id,
+        ReportCluster.case_id.is_(None) | ReportCluster.case_id.in_(open_cases),
+        ReportCluster.status.in_(("open", "promoted")),
+        ReportCluster.report_count > 0,
+        ReportCluster.centroid_lat.between(lo, hi),
+        ReportCluster.centroid_lon.between(left, right),
+    ).execution_options(populate_existing=True))
+    matches = []
+    for row in rows:
+        if not are_similar(row.category, category):
+            continue
+        x, y = public_coords(row.centroid_lat, row.centroid_lon)
+        distance = haversine_m(lat, lon, x, y)
+        if distance <= SUGGESTION_RADIUS_M:
+            matches.append((distance, -row.last_reported_at.timestamp(), row.id, row))
+    return [m[-1] for m in sorted(matches)[:5]]
+
+
 def process_report(
-    db: Session, platform: Platform, report: Report, *, policy: ClusterPolicy | None = None
+    db: Session, platform: Platform, report: Report, *, policy: ClusterPolicy | None = None,
+    confirmed_cluster_id: uuid.UUID | None = None,
 ) -> tuple[ReportCluster | None, IncidentCase | None]:
     """Attach a geolocated report to a cluster (or open one) and promote the
     cluster to a case when the unique-reporter threshold is met. Does not
@@ -176,13 +218,20 @@ def process_report(
     reported_at = report.created_at or datetime.now(tz=None)
 
     intake_lock(db, platform.id)
-    candidates = _open_candidates(db, platform.id, report.lat, report.lon, reported_at, policy)
-    chosen = pick_cluster(
-        [ClusterCandidate(c.id, c.category, c.centroid_lat, c.centroid_lon, c.last_reported_at)
-         for c in candidates],
-        lat=report.lat, lon=report.lon, category=report.category,
-        reported_at=reported_at, policy=policy,
-    )
+    if confirmed_cluster_id:
+        matches = suggested_clusters(db, platform.id, report.lat, report.lon, report.category)
+        candidates = [c for c in matches if c.id == confirmed_cluster_id]
+        if not candidates:
+            raise StaleMatchError("這筆鄰近通報已更新，請重新確認或使用一般通報")
+        chosen = candidates[0]
+    else:
+        candidates = _open_candidates(db, platform.id, report.lat, report.lon, reported_at, policy)
+        chosen = pick_cluster(
+            [ClusterCandidate(c.id, c.category, c.centroid_lat, c.centroid_lon, c.last_reported_at)
+             for c in candidates],
+            lat=report.lat, lon=report.lon, category=report.category,
+            reported_at=reported_at, policy=policy,
+        )
     cluster: ReportCluster
     if chosen is None:
         cluster = ReportCluster(
@@ -213,7 +262,7 @@ def process_report(
     if not cluster.town and report.town:
         cluster.town = report.town
     db.flush()
-    _recount(db, cluster, policy)
+    recount(db, cluster, policy)
     db.flush()
 
     created_case: IncidentCase | None = None

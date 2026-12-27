@@ -8,7 +8,7 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ConsoleShell from "@/components/ConsoleShell";
 import CaseTimeline, { ProgressSteps } from "@/components/CaseTimeline";
@@ -25,8 +25,8 @@ const TerrainMap = dynamic(() => import("@/components/TerrainMap"), { ssr: false
 
 const DECISIONS: { key: ReviewDecision; title: string; detail: string; color: string }[] = [
   { key: "emic", title: "上報 EMIC", detail: "需權責單位處理的災情：於 EMIC 建立案件並回填 EMIC 案號後，才算已上報。", color: "#1d4ed8" },
-  { key: "community", title: "民間可處理", detail: "小型災情（如倒木、排水孔堵塞）：開放民眾協助，民眾上傳處理後照片再由您確認。", color: "#0e7490" },
-  { key: "dismiss", title: "不成案", detail: "誤報、重複或不需處理：不公開於地圖，保留紀錄。", color: "#667085" },
+  { key: "community", title: "民間可處理", detail: "僅限低風險事件。協助者須留姓名、電話及處理前後照片，由承辦審核後才能結案。", color: "#0e7490" },
+  { key: "dismiss", title: "不成案", detail: "適用於誤報或無需處理的通報。重複案件請使用併案。", color: "#667085" },
 ];
 
 function Panel({ title, children, accent }: { title: string; children: React.ReactNode; accent?: string }) {
@@ -44,6 +44,13 @@ export default function CaseWorkbenchPage() {
   const params = useParams<{ id: string; caseId: string }>();
   const id = routeId(params.id);
   const caseId = routeId(params.caseId);
+  const search = useSearchParams();
+  const back = new URLSearchParams();
+  for (const k of ["queue", "severity", "town", "category", "panel", "terrain", "focus", "group"]) {
+    const value = search.get(k);
+    if (value) back.set(k, value);
+  }
+  const returnLink = consoleHref(id) + (back.size ? "?" + back : "");
   const { can } = useMe();
   const [detail, setDetail] = useState<CaseDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -140,7 +147,7 @@ export default function CaseWorkbenchPage() {
     if (!detail) return [];
     const c = detail.case;
     const path: ProgressStep["key"][] =
-      c.status === "dismissed" ? ["pending_review", "dismissed"] : c.track === "community" ? ["pending_review", "community_open", "community_submitted", "closed"] : c.track === "emic" ? ["pending_review", "reported_emic", "emic_processing", "closed"] : ["pending_review", "closed"];
+      c.status === "merged" ? ["pending_review", "merged"] : c.status === "dismissed" ? ["pending_review", "dismissed"] : c.track === "community" ? ["pending_review", "community_open", "community_submitted", "closed"] : c.track === "emic" ? ["pending_review", "reported_emic", "emic_processing", "closed"] : ["pending_review", "closed"];
     // same rule as the API's presenters.progress (public page): 退回審核 starts a new round, so
     // what was reached before it (e.g. 已結案 and its old time) no longer counts, and a step
     // ahead of the current one is never lit
@@ -159,14 +166,17 @@ export default function CaseWorkbenchPage() {
 
   if (!detail) {
     return (
-      <ConsoleShell crumbs={[{ href: "/console", label: "災害平台" }, { href: consoleHref(id), label: "平台後台" }, { label: "案件" }]}>
+      <ConsoleShell crumbs={[{ href: "/console", label: "災害平台" }, { href: returnLink, label: "平台後台" }, { label: "案件" }]}>
         {error ? <ErrorBox message={error} onRetry={load} /> : <Skeleton className="h-80" />}
       </ConsoleShell>
     );
   }
   const c = detail.case;
-  const officer = can("review_cases");
-  const citizenPhotos = detail.photos.filter((p) => p.source === "citizen" && p.kind === "after");
+  const officer = can("review_cases") && !c.merged_into_id;
+  const submission = [...detail.events].reverse().find((e) => e.to_status === "community_submitted");
+  const citizenPhotos = detail.photos.filter((p) => submission?.evidence_ids?.includes(p.id));
+  const complete = submission?.helper_name && submission.helper_contact &&
+    citizenPhotos.some((p) => p.kind === "before") && citizenPhotos.some((p) => p.kind === "after");
   const isEmic = c.status === "reported_emic" || c.status === "emic_processing";
   // also true after closing: the track, the EMIC case number and the report time stay on the case
   const wentThroughEmic = isEmic || c.track === "emic" || Boolean(c.emic_case_no || c.emic_reported_at);
@@ -197,7 +207,11 @@ export default function CaseWorkbenchPage() {
     );
 
   return (
-    <ConsoleShell wide crumbs={[{ href: "/console", label: "災害平台" }, { href: consoleHref(id), label: "平台後台" }, { label: c.case_number }]}>
+    <ConsoleShell wide crumbs={[{ href: "/console", label: "災害平台" }, { href: returnLink, label: "平台後台" }, { label: c.case_number }]}>
+      <Link href={returnLink} className="af-btn af-btn-secondary mb-3">← 回上一頁</Link>
+      {c.merged_into_id && (
+        <Link className="af-btn af-btn-primary mb-3 ml-3" href={consoleHref(id, c.merged_into_id) + "?" + back}>已併案，查看主案 →</Link>
+      )}
       {error ? (
         <div className="mb-3">
           <ErrorBox message={error} />
@@ -220,7 +234,7 @@ export default function CaseWorkbenchPage() {
                 {c.town} · {c.location_label}
               </span>
               <span className="font-mono text-[var(--muted)]">
-                {c.lat.toFixed(5)}, {c.lon.toFixed(5)}
+                {detail.pii_visible ? `${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}` : "概略位置"}
               </span>
             </div>
           </div>
@@ -243,6 +257,7 @@ export default function CaseWorkbenchPage() {
               {officer ? (
                 <>
                   <p className="text-[15px] text-[var(--ink-2)]">請先檢視民眾回報與照片（手機版在下方），再決定處理方式。決定後才會進入案件佇列，並通知訂閱進度的民眾。</p>
+                  {detail.nearby.length > 0 && !c.emic_case_no && <a href="#nearby" className="af-btn af-btn-secondary mt-3">比對附近 {detail.nearby.length} 件災情／併案 ↓</a>}
                   <textarea className="af-input mt-3" placeholder="審核說明（選填，公開於處理時間軸）" value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} maxLength={500} />
                   <div className="mt-3 grid gap-2.5">
                     {DECISIONS.map((d) => (
@@ -416,28 +431,25 @@ export default function CaseWorkbenchPage() {
           {/* ── community ── */}
           {c.status === "community_open" ? (
             <Panel title="開放民眾協助處理中" accent="var(--st-community)">
-              <p className="text-[15px] text-[var(--ink-2)]">民眾網站的案件頁已顯示「我來協助處理」。有民眾上傳處理完成照片時，案件會移到「待確認完成」；已綁定 LINE 時群組也會收到通知。</p>
-              {officer ? (
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <button type="button" className="af-btn af-btn-secondary" disabled={Boolean(busy)} onClick={() => window.confirm("確認已由其他方式處理完成並結案？") && run("close", () => api.transitionCase(c.id, { status: "closed", note: "承辦人員確認已處理完成" }), "已結案並自地圖撤除。")}>
-                    已處理完成・直接結案
-                  </button>
-                </div>
-              ) : null}
+              <p>協助者須提供姓名、聯絡電話及處理前後照片。收到後請先審核，再決定是否結案。</p>
             </Panel>
           ) : null}
 
           {c.status === "community_submitted" ? (
             <Panel title="確認民眾的處理完成回報" accent="var(--st-community)">
-              <p className="text-[15px] text-[var(--ink-2)]">民眾於 {fmtTime(c.community_submitted_at)} 回報已處理完成。請檢視處理後照片：</p>
-              <div className="mt-3">
-                <PhotoStrip photos={citizenPhotos} emptyText="沒有處理後照片" />
-              </div>
+              <p className="text-[15px] text-[var(--ink-2)]">民眾於 {fmtTime(c.community_submitted_at)} 回報已處理完成。請核對聯絡資料與本次處理前後照片。</p>
+              {detail.pii_visible && <p className="mt-2 font-semibold">協助者　{submission?.helper_name}　{submission?.helper_contact}</p>}
+              {officer && !complete && <p className="mt-2 text-[var(--st-pending)]">資料不完整，請退回補件。</p>}
+              {detail.pii_visible ? (
+                <div className="mt-3">
+                  <PhotoStrip photos={citizenPhotos} emptyText="本次沒有處理照片" />
+                </div>
+              ) : <p>聯絡資料及處理照片僅供有權限的承辦人員查閱。</p>}
               {officer ? (
                 <>
                   <textarea className="af-input mt-3" placeholder="說明（選填；不通過時會公開顯示原因）" value={confirmNote} onChange={(e) => setConfirmNote(e.target.value)} maxLength={500} />
                   <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                    <button type="button" className="af-btn af-btn-lg font-bold text-white" style={{ background: "var(--st-done)" }} disabled={Boolean(busy)} onClick={() => window.confirm("確定民眾已處理完成，通過並結案？") && run("confirm-yes", () => api.confirmCommunity(c.id, { approve: true, note: confirmNote.trim() || undefined }), "已確認處理完成，結案並自地圖撤除。")}>
+                    <button type="button" className="af-btn af-btn-lg font-bold text-white" style={{ background: "var(--st-done)" }} disabled={Boolean(busy) || !complete} onClick={() => window.confirm("確定民眾已處理完成，通過並結案？") && run("confirm-yes", () => api.confirmCommunity(c.id, { approve: true, note: confirmNote.trim() || undefined }), "已確認處理完成，結案並自地圖撤除。")}>
                       確認通過・結案
                     </button>
                     <button type="button" className="af-btn af-btn-danger af-btn-lg" disabled={Boolean(busy)} onClick={() => window.confirm("確定不通過，退回並重新開放民眾協助？") && run("confirm-no", () => api.confirmCommunity(c.id, { approve: false, note: confirmNote.trim() || undefined }), "已退回，重新開放民眾協助。")}>
@@ -525,23 +537,36 @@ export default function CaseWorkbenchPage() {
             <div className="h-72">
               <TerrainMap center={[c.lat, c.lon]} zoom={13} features={features} visible={mapVisible} enabledLayers={["incident_cases", "citizen_reports"]} threeD={false} />
             </div>
-            {detail.nearby.length ? (
-              <div className="p-3">
-                <div className="af-eyebrow mb-1">附近案件（2 公里內）</div>
-                <ul className="space-y-1.5 text-[15px]">
-                  {detail.nearby.map((n) => (
-                    <li key={n.id} className="flex items-center justify-between gap-2">
-                      <Link href={consoleHref(id, n.id)} className="truncate text-[var(--ink)] hover:underline">
-                        {n.case_number} {n.title}
-                      </Link>
-                      <span className="flex items-center gap-2 text-[var(--muted)]">
-                        <StatusPill status={n.status} console /> {fmtMeters(n.distance_m)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+            {detail.nearby.length > 0 && !c.merged_into_id && (
+              <div id="nearby" className="space-y-3 p-3">
+                <h3 className="text-lg font-bold">附近案件與併案（2 公里內）</h3>
+                <p className="text-sm text-[var(--muted)]">各組依距離及成案時間差排序。確認為同一事件後，將本案併入選定的主案。</p>
+                {[true, false].map((similar) => {
+                  const rows = detail.nearby.filter((n) => n.similar === similar);
+                  return rows.length ? (
+                    <section key={String(similar)}>
+                      <h4 className="font-semibold">{similar ? "相似災情" : "其他鄰近災情"}</h4>
+                      {rows.map((n) => (
+                        <div key={n.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] py-3">
+                          <div>
+                            <Link href={consoleHref(id, n.id) + "?" + back} className="font-semibold underline">{n.title} · {n.case_number}</Link>
+                            <div className="mt-1 text-sm text-[var(--muted)]"><StatusPill status={n.status} console /> {fmtMeters(n.distance_m)} · 相差 {n.minutes_apart} 分鐘</div>
+                          </div>
+                          {officer && c.status === "pending_review" && !c.emic_case_no && (
+                            <button type="button" className="af-btn af-btn-secondary min-h-11" disabled={Boolean(busy)} onClick={() => {
+                              const warning = c.category !== n.category ? "兩案災情類別不同，請確認是同一災點。\n" : "";
+                              if (window.confirm(`${warning}將 ${c.case_number}（${CATEGORY_LABEL[c.category] || c.category}）併入 ${n.case_number}（${CATEGORY_LABEL[n.category] || n.category}）？\n通報、照片和訂閱將轉至主案，併案後無法直接復原。`)) {
+                                run("merge", () => api.mergeCase(c.id, n.id), "已併案。後續進度將由主案統一通知。");
+                              }
+                            }}>併入此案</button>
+                          )}
+                        </div>
+                      ))}
+                    </section>
+                  ) : null;
+                })}
               </div>
-            ) : null}
+            )}
           </section>
         </div>
 
@@ -580,7 +605,7 @@ export default function CaseWorkbenchPage() {
                   </div>
                   <div className="af-usertext mt-1.5 text-[14px] text-[var(--ink-2)]">
                     {r.address || r.town || "—"}
-                    {r.lat != null ? <span className="ml-1.5 font-mono text-[12.5px] text-[var(--muted)]">{r.lat.toFixed(5)}, {r.lon?.toFixed(5)}</span> : null}
+                    {detail.pii_visible && r.lat != null ? <span className="ml-1.5 font-mono text-[12.5px] text-[var(--muted)]">{r.lat.toFixed(5)}, {r.lon?.toFixed(5)}</span> : null}
                     {r.photo_count ? <span className="ml-1.5 text-[13px] text-[var(--muted)]">· {r.photo_count} 張照片</span> : null}
                   </div>
                   <div className="mt-1 text-[14px]">{reporterInfo(r)}</div>
@@ -609,7 +634,7 @@ export default function CaseWorkbenchPage() {
                       </td>
                       <td className="af-usertext text-[15px]">
                         {r.address || r.town || "—"}
-                        {r.lat != null ? (
+                        {detail.pii_visible && r.lat != null ? (
                           <div className="font-mono text-[12.5px] text-[var(--muted)]">
                             {r.lat.toFixed(5)}, {r.lon?.toFixed(5)}
                           </div>

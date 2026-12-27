@@ -16,8 +16,9 @@ flowchart TD
   PR --> L2["LINE 群組：待審核"]
   CON -->|"審核點"| D{"上報 EMIC／民間可處理／不成案"}
   D --> E["reported_emic → emic_processing → closed<br/>（EMIC 案號／狀態／處理單位）"]
-  D --> CM["community_open → community_submitted → closed<br/>（民眾上傳處理後照片，承辦確認）"]
+  D --> CM["community_open → community_submitted → closed<br/>（協助者填寫姓名與電話、上傳處理前後照片，承辦確認）"]
   D --> DS["dismissed"]
+  D --> MG["merged → 以主案追蹤進度"]
   PR & E & CM --> TL["CaseEvent（公開時間軸）"]
   TL --> M["訂閱民眾 Email 進度通知"]
   R & C & PR & E & CM & PL --> O["EventOutbox（稽核）"]
@@ -39,7 +40,7 @@ apps/api/app/
 │                auth_service、notification_service、line_service、privacy_service、situation_service、
 │                official_data_service、media_service、demo_seed_service、outbox_service
 ├── connectors/  官方資料（nantou_open_data、moi_shelters、moi_population、wra、cwa、ncdr、ardswc、tdx、taipower）
-│                ＋ 對外管道 line（群組推播／webhook 簽章）、mailer（SMTP）、emic
+│                ＋ 對外管道 line（群組推播／webhook 簽章）、mailer（Resend HTTPS API 或 SMTP）、emic
 ├── routers/     public（開放）、auth（登入／帳號／稽核）、platforms、cases、modules、demo、line（webhook）
 ├── schemas/     Pydantic 合約
 └── db/          SQLAlchemy models；alembic/ migrations
@@ -79,26 +80,31 @@ report(lat, lon, category, reporter_key, created_at)
   → cluster 已成案 → attach_report_to_case（公開時間軸多一筆「第 N 筆民眾回報」）
 ```
 
-未達門檻的地點在後台「未成案通報」可「人工成案」，同樣進入待審核；沒有定位的通報無法歸到地點，另列於同一分頁（`GET /v1/platforms/{id}/reports?unlocated=true`）。
+未達門檻的地點在後台「未成案通報」可「人工成案」，同樣進入待審核；沒有定位的通報無法歸到地點，另列於同一分頁（`GET /v1/platforms/{id}/reports?unlocated=true`），承辦可在地圖上補位置（`POST /v1/reports/{id}/locate`），之後依同一套規則歸點與成案。民眾提供的位置不會被覆寫。
+
+定位時，前台以概略座標和類別查詢 500 公尺內的相似災情，最多顯示 5 筆。選擇同一災點後，送出時會在平台鎖內重新核對距離、類別及狀態。沒有選擇時沿用原有的自動聚合規則。
+
+後台顯示同一平台 2 公里內最多 6 件未結案件。先分相似類別與其他類別，再按 100 公尺距離區間與成案時間差排序。併案只接受未登錄 EMIC 案號的待審核來源。通報及照片歸入主案，重新計算回報人數，舊連結沿用主案進度。進度通知依主案和收件地址去重，取消訂閱也作用於同案同地址的全部通報。
 
 ## 5. 案件狀態機與審核點
 
 ```text
 pending_review ──上報 EMIC（回填 EMIC 案號）──▶ reported_emic ──▶ emic_processing ──▶ closed
       │                                              └──────（直接結案）──────────▲
-      ├──民間可處理──▶ community_open ──民眾上傳照片──▶ community_submitted ──承辦確認通過──┤
-      │                    ▲   │                              │                        │
-      │                    └───┼────（不通過：重新開放）──────┘                        │
-      │                        └──承辦直接結案──────────────────────────────────────────┘
+      ├──民間可處理──▶ community_open ──提交聯絡資料及處理前後照片──▶ community_submitted
+      │                    ▲                                          │
+      │                    └─────────── 退回補件 ─────────────────────┤
+      │                                                    承辦確認通過 ──▶ closed
+      ├──併入主案──▶ merged
       └──不成案──▶ dismissed（community_open 也可改判不成案）
 
 退回審核（POST /v1/cases/{id}/reopen，必填原因）：
   reported_emic／emic_processing／community_open／community_submitted／closed／dismissed ──▶ pending_review
 ```
 
-- `domain/case_states.py` 是唯一真相來源：`TRANSITIONS`、`PUBLIC_LABELS`、`PUBLIC_PHASE`（pending／active／community／done／dismissed）、`TRACK_OF`、各軌道的 `PROGRESS_PATHS`。
+- `domain/case_states.py` 是唯一真相來源：`TRANSITIONS`、`PUBLIC_LABELS`、`PUBLIC_PHASE`（pending／active／community／done／dismissed／merged）、`TRACK_OF`、各軌道的 `PROGRESS_PATHS`。
 - `case_service.review` 實作審核點；`report_to_emic` 在 `EMIC_SUBMIT_URL` 設定時以 JSON 上報（欄位對照 `domain/emic.py`）。未設定或上報失敗時為人工登錄模式：承辦先在 EMIC 建案，**回填 EMIC 案號後案件才改為 `reported_emic`**，沒有案號時回 409、案件留在待審核。`update_emic` 登錄 EMIC 案號（內部，可更正、不可清空）、處理狀態與處理單位（公開）；`community_submit`／`community_confirm` 處理民眾協助。
-- 退回審核（`case_service.reopen_review`，`POST /v1/cases/{id}/reopen`，權限 `review_cases`）：審核過的案件，含已結案與不成案，都可退回 `pending_review` 重新選擇處理方式，原因必填且只記在內部備註。退回時清除軌道、審核人／時間、EMIC 上報時間與處理狀態、民眾回報時間、結案時間；保留 EMIC 案號、照片與時間軸；案件所屬地點恢復為 `promoted`，新通報會併入同一案件，已結案的案件重新出現在公開地圖。公開時間軸只顯示「案件退回重新審核」，進度條自退回起重新計算。民間可處理改列上報 EMIC 也走這條路（退回 → 審核選上報 EMIC → 回填案號）。`/transition` 不接受 `pending_review` 與 `reported_emic` 兩個目標。
+- 退回審核（`case_service.reopen_review`，`POST /v1/cases/{id}/reopen`，權限 `review_cases`）：審核過的案件，含已結案與不成案，都可退回 `pending_review` 重新選擇處理方式，原因必填且只記在內部備註。退回時清除軌道、審核人／時間、EMIC 上報時間與處理狀態、民眾回報時間、結案時間；保留 EMIC 案號、照片與時間軸；案件所屬地點恢復為 `promoted`，新通報會併入同一案件，已結案的案件重新出現在公開地圖。公開時間軸只顯示「案件退回重新審核」，進度條自退回起重新計算。民間可處理改列上報 EMIC 也走這條路（退回 → 審核選上報 EMIC → 回填案號）。`/transition` 不接受 `pending_review`、`reported_emic` 或 `community_submitted`，也無法將民眾協助案件直接結案。
 - 結案（closed）與不成案（dismissed）的案件及其通報不出現在公開地圖；結案案件仍可由連結開啟（訂閱者信件）。
 
 ## 6. 身分驗證與權限
@@ -146,7 +152,7 @@ Government API → connectors/<source>.fetch_*() → map_*()（純函式，離�
 
 ## 10. 前端
 
-- `app/p/[slug]`：地圖首頁（狀態列：目前災情／審核中／處理中／民眾可協助；可選資料圖層；右側或底部案件面板；地圖上醒目的「我要通報災情」）、處理進度清單、案件頁（進度條依軌道、EMIC 狀態、「我來協助處理」表單）、通報表單（大字、GPS、照片、已設定 SMTP 時可選填 Email 訂閱、個資告知）。
+- `app/p/[slug]`：地圖首頁（狀態列：目前災情／審核中／處理中／民眾可協助；可選資料圖層；右側或底部案件面板；地圖上醒目的「我要通報災情」）、處理進度清單、案件頁（進度條依軌道、EMIC 狀態、「我來協助處理」表單）、通報表單（大字、GPS、照片、已設定寄信方式時可選填 Email 訂閱、個資告知）。
 - `app/embed/[slug]`：無站框的嵌入地圖；`next.config.js` 只允許 `EMBED_ALLOWED_ORIGINS` 以 iframe 嵌入 `/embed/*`，其他頁面 `frame-ancestors 'self'`。
 - `app/console`：災害平台清單、平台後台（嚴重程度分級卡、LINE 綁定狀態橫幅、地圖＋全部未結案／待審核／EMIC／民眾協助／已結案佇列、未成案通報（含沒有定位的通報）、通知紀錄、成案規則、官方情資）、案件工作台、建立平台、帳號管理、稽核紀錄、變更密碼。
 - 字級：Tailwind 文字級距整體放大一級，固定像素字級＋2px，按鈕與輸入框加高。

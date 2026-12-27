@@ -43,13 +43,14 @@ from pathlib import Path
 from typing import NamedTuple
 
 from PIL import Image, ImageOps, UnidentifiedImageError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.errors import DomainError
 from app.db.models import IncidentCase, Platform, Report, ReportPhoto
 from app.domain.case_states import CaseStatus
+from app.services import privacy_service
 from app.services import outbox_service
 
 logger = logging.getLogger("aidflow.media")
@@ -372,6 +373,8 @@ def save_photo(
     source: str = "citizen",
     caption: str | None = None,
     actor: str | None = None,
+    commit: bool = True,
+    public: bool = True,
 ) -> ReportPhoto:
     """Store a photo that ``prepare`` already validated and re-encoded: nothing
     in here can refuse it any more, and no decoding happens while the caller's
@@ -384,15 +387,15 @@ def save_photo(
     if caption and source == "citizen":
         # shown on the public case page as soon as it is uploaded: same
         # redaction as a report's description
-        from app.services import privacy_service
-
         caption = (privacy_service.redact_text(caption) or "")[:MAX_CAPTION_LENGTH] or None
     photo_id = uuid.uuid4()
     # both segments are generated here (two UUIDs and a fixed extension);
     # nothing the uploader sent — file name, caption, content type — is in it
     storage_key = f"{uuid.UUID(str(platform_id))}/{photo_id}.{ALLOWED_TYPES[ctype]}"
+    # Create the UUID directory before resolving the path. On Windows concurrent
+    # first writes can otherwise resolve a half-created directory inconsistently.
+    (_root() / str(uuid.UUID(str(platform_id)))).mkdir(exist_ok=True)
     target = _store_path(storage_key)
-    target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(data)
 
     row = ReportPhoto(
@@ -406,7 +409,7 @@ def save_photo(
         content_type=ctype,
         size_bytes=len(data),
         caption=caption,
-        public=True,
+        public=public,
     )
     stored = False
     try:
@@ -421,13 +424,15 @@ def save_photo(
                      "case_id": str(row.case_id) if row.case_id else None, "kind": kind, "source": source,
                      "by": actor},
         )
-        db.commit()
+        if commit:
+            db.commit()
         stored = True
     finally:
         if not stored:
             # the row did not make it: do not leave an orphan file behind
             remove_files([target])
-    db.refresh(row)
+    if commit:
+        db.refresh(row)
     return row
 
 
@@ -502,6 +507,34 @@ def is_publicly_visible(db: Session, photo: ReportPhoto) -> bool:
     return True
 
 
+def nearby_photo_urls(db: Session, platform_id: uuid.UUID,
+                      cluster_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[str]]:
+    """Top three visible photos per cluster on an already published platform."""
+    if not cluster_ids:
+        return {}
+    visible_cases = select(IncidentCase.id).where(
+        IncidentCase.platform_id == platform_id, IncidentCase.status != CaseStatus.dismissed.value,
+    )
+    ranked = (
+        select(Report.cluster_id, ReportPhoto.id, func.row_number().over(
+            partition_by=Report.cluster_id, order_by=(ReportPhoto.created_at.desc(), ReportPhoto.id.desc()),
+        ).label("position"))
+        .join(Report, ReportPhoto.report_id == Report.id)
+        .where(Report.platform_id == platform_id, Report.cluster_id.in_(cluster_ids),
+               Report.status != "rejected", ReportPhoto.platform_id == platform_id,
+               ReportPhoto.public.is_(True),
+               ReportPhoto.case_id.is_(None) | ReportPhoto.case_id.in_(visible_cases))
+        .subquery()
+    )
+    result: dict[uuid.UUID, list[str]] = {}
+    for cluster_id, photo in db.execute(
+        select(ranked.c.cluster_id, ReportPhoto).join(ReportPhoto, ReportPhoto.id == ranked.c.id)
+        .where(ranked.c.position <= 3).order_by(ranked.c.position)
+    ):
+        result.setdefault(cluster_id, []).append(public_url(photo))
+    return result
+
+
 def photos_for_case(db: Session, case_id: uuid.UUID, *, public_only: bool) -> list[ReportPhoto]:
     q = select(ReportPhoto).where(ReportPhoto.case_id == case_id)
     if public_only:
@@ -549,7 +582,7 @@ def to_item(photo: ReportPhoto, *, visible: bool | None = None) -> dict:
         "source": photo.source,
         "content_type": photo.content_type,
         "size_bytes": photo.size_bytes,
-        "caption": photo.caption,
+        "caption": photo.caption if visible is not None else privacy_service.public_text(photo.caption),
         "url": public_url(photo),
         "public": True if visible is None else visible,
         "staff_url": None if visible is None else staff_url(photo),

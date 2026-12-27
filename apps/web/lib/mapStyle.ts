@@ -16,6 +16,16 @@ if (typeof window !== "undefined") {
 
 export const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 export const TERRAIN_TILES = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
+export const MAP_LOCALE = {
+  "Map.Title": "災情地圖",
+  "Marker.Title": "地圖標記",
+  "NavigationControl.ZoomIn": "放大地圖",
+  "NavigationControl.ZoomOut": "縮小地圖",
+  "NavigationControl.ResetBearing": "點一下讓北方朝上，拖曳可旋轉地圖",
+  "AttributionControl.ToggleAttribution": "顯示或收起地圖來源",
+  "Popup.Close": "關閉地圖說明",
+};
+
 export const BASEMAP_ATTRIBUTION = "地形：AWS Terrain Tiles (Mapzen) · 底圖：OpenFreeMap © OpenMapTiles © OpenStreetMap contributors";
 
 export const FALLBACK_STYLE: StyleSpecification = {

@@ -32,7 +32,7 @@ CATEGORIES: dict[str, ReportCategory] = {
         ReportCategory("landslide", "土石流", "high", "landslide"),
         ReportCategory("trapped_person", "人員受困", "critical", "trapped_people", True),
         ReportCategory("bridge_damage", "橋梁受損", "high", "road_damage"),
-        ReportCategory("fallen_tree", "倒木", "low", "road_damage"),
+        ReportCategory("fallen_tree", "路樹倒塌", "low", "road_damage"),
         ReportCategory("power_outage", "停電", "medium", "lifeline"),
         ReportCategory("water_outage", "停水", "low", "lifeline"),
         ReportCategory("building_damage", "建築損害", "high", "building_damage"),
@@ -40,9 +40,28 @@ CATEGORIES: dict[str, ReportCategory] = {
         ReportCategory("gas_leak", "瓦斯外洩", "critical", "building_damage", True),
         ReportCategory("embankment_damage", "堤防受損", "high", "flooding"),
         ReportCategory("medical_need", "醫療需求", "high", "trapped_people", True),
+        ReportCategory("heavy_rain", "豪雨／暴雨", "medium", "flooding"),
+        ReportCategory("earthquake", "地震", "high", "building_damage"),
+        ReportCategory("multi_vehicle_crash", "大型連環車禍", "critical", "road_damage", True),
         ReportCategory("other", "其他", "medium", "other"),
     )
 }
+
+NANTOU_CATEGORIES = ("fallen_tree", "heavy_rain", "earthquake", "fire", "multi_vehicle_crash")
+
+
+def local_categories(keys: list[str], county: str | None) -> list[str]:
+    """Keep configured order, including for platforms saved before the taxonomy changed."""
+    enabled = dict.fromkeys(k for k in keys if k in CATEGORIES and k != "other")
+    if county and "南投" in county:
+        enabled.update(dict.fromkeys(NANTOU_CATEGORIES))
+    return [*enabled, "other"]
+
+
+def category_options(keys: list[str], county: str | None) -> list[dict]:
+    return [{"key": k, "label": CATEGORIES[k].label, "default_severity": CATEGORIES[k].default_severity}
+            for k in local_categories(keys, county)]
+
 
 # categories that cluster together as "the same incident"
 SIMILAR_GROUPS: tuple[frozenset[str], ...] = (

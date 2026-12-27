@@ -21,10 +21,11 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import * as maplibregl from "maplibre-gl";
 import type { ExpressionSpecification, LayerSpecification, Map as MLMap, StyleSpecification } from "maplibre-gl";
 import type { GeoFeature, LayerResponse, MapFeature } from "@/lib/types";
-import { LAYERS, PHASE_HEX, layerHex } from "@/lib/labels";
+import { CATEGORY_LABEL, LAYERS, PHASE_HEX, layerHex } from "@/lib/labels";
+import { pinGroups, pinLabelOffsets } from "@/lib/pinGroups";
 import { clusterPopup, officialPopup, reportPopup } from "@/lib/mapPopups";
 import { popupContent } from "@/lib/popupDom";
-import { BASEMAP_ATTRIBUTION, TERRAIN_TILES, ZH_LABEL, collapseAttribution, loadStyle } from "@/lib/mapStyle";
+import { BASEMAP_ATTRIBUTION, MAP_LOCALE, TERRAIN_TILES, ZH_LABEL, collapseAttribution, loadStyle } from "@/lib/mapStyle";
 import { categoryShapes } from "@/lib/iconShapes";
 import { svgElement, type SvgNode } from "@/lib/svgDom";
 import { api } from "@/lib/api";
@@ -38,9 +39,12 @@ export interface TerrainMapProps {
   enabledLayers: string[];
   selectedId?: string | null;
   onSelect?: (feature: MapFeature | GeoFeature | null) => void;
+  onGroup?: (features: MapFeature[]) => void;
   timeCutoff?: number | null; // epoch ms; features created after it are hidden
   threeD?: boolean;
   fitToData?: boolean;
+  /** Keep repeated report labels out of the county overview while retaining the pins. */
+  publicOverview?: boolean;
   /** showcase mode: the camera slowly circles the scene; pauses on interaction */
   orbit?: boolean;
   /** no navigation controls — hero / wall / embedded views */
@@ -296,6 +300,7 @@ const PITCH_3D = 46;
 const PIXEL_RATIO = typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, 1.25) : 1;
 
 // ── upright pins (DOM markers: always face the camera, tip on the terrain) ──
+const pinMembers = new WeakMap<MLMap, Map<string, Set<string>>>();
 const pinStore = new WeakMap<MLMap, Map<string, maplibregl.Marker>>();
 
 // ── case beacons: a ground point, a thin stem and a floating badge. In a
@@ -318,6 +323,8 @@ function pinSpec(p: Record<string, any>) {
     color: pinColor(p.color, "#667085"),
     phase: pinColor(p.phaseColor, "#667085"),
     category: String(p.category || "other"),
+    label: String(p.pinLabel || p.category_label || CATEGORY_LABEL[p.category] || "其他"),
+    status: String(p.status_label || ""),
   };
 }
 
@@ -356,19 +363,42 @@ function paintPin(el: HTMLElement, p: Record<string, any>): void {
   const spec = pinSpec(p);
   const signature = JSON.stringify(spec);
   if (el.dataset.pin === signature) return;
-  el.replaceChildren(pinNode(spec));
+  const label = document.createElement("span");
+  label.className = "af-pin-label";
+  label.textContent = spec.label;
+  el.setAttribute("aria-label", [spec.label, spec.status].filter(Boolean).join("，"));
+  el.title = [p.title || spec.label, spec.status].filter(Boolean).join(" · ");
+  el.replaceChildren(pinNode(spec), label);
   el.dataset.pin = signature;
 }
 
-function syncPins(map: MLMap, casePts: GeoJSON.FeatureCollection): void {
+function syncPins(map: MLMap, casePts: GeoJSON.FeatureCollection, groupable: boolean): void {
   let store = pinStore.get(map);
   if (!store) {
     store = new Map();
     pinStore.set(map, store);
   }
   const seen = new Set<string>();
-  for (const f of casePts.features) {
-    const p = f.properties as Record<string, any>;
+  const members = new Map<string, Set<string>>();
+  pinMembers.set(map, members);
+  // Put the selected case first so the marker lands on that case when
+  // switching between members. The original points remain on the ground.
+  const groups = groupable ? pinGroups(
+    [...casePts.features].sort((a, b) => b.properties?.selected - a.properties?.selected),
+    (f) => map.project((f.geometry as GeoJSON.Point).coordinates as [number, number])
+  ) : casePts.features.map((f) => [f]);
+  for (const group of groups) {
+    const f = group[0];
+    const p: Record<string, any> = { ...f.properties };
+    if (group.length > 1) {
+      const ids = new Set(group.map((row) => String(row.properties?.id)));
+      for (const key of ids) members.set(key, ids);
+      const multiple = group.some((row) => row.properties?.category !== p.category);
+      p.pinLabel = (p.category_label || CATEGORY_LABEL[p.category] || "其他") + (multiple ? "等 " : " ") + group.length + " 件";
+      p.status_label = "點選查看各案";
+      p.title = p.pinLabel;
+      p.n = group.length;
+    }
     const id = String(p.id);
     seen.add(id);
     const [lon, lat] = (f.geometry as GeoJSON.Point).coordinates;
@@ -381,7 +411,11 @@ function syncPins(map: MLMap, casePts: GeoJSON.FeatureCollection): void {
       el.addEventListener("animationend", () => el.classList.remove("af-pin-enter"), { once: true });
       for (const [k, on] of Object.entries(flags)) el.classList.toggle(k, on);
       paintPin(el, p);
-      el.title = `${p.title || ""} · ${p.status_label || ""}`;
+      el.setAttribute("role", "button");
+      el.tabIndex = 0;
+      el.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); el.click(); }
+      });
       el.addEventListener("click", (ev) => {
         ev.stopPropagation();
         el.dispatchEvent(new CustomEvent("af-pin-click", { bubbles: true, detail: id }));
@@ -418,9 +452,11 @@ function TerrainMapImpl({
   enabledLayers,
   selectedId,
   onSelect,
+  onGroup,
   timeCutoff = null,
   threeD = true,
   fitToData = false,
+  publicOverview = false,
   orbit = false,
   minimal = false,
   padLeft = 0,
@@ -439,6 +475,8 @@ function TerrainMapImpl({
   const fittedRef = useRef(false);
   const popupRef = useRef<maplibregl.Popup | null>(null);
   const rafRef = useRef<number | null>(null);
+  const groupRef = useRef(onGroup);
+  groupRef.current = onGroup;
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
   const featuresRef = useRef(features);
@@ -469,6 +507,7 @@ function TerrainMapImpl({
     const createMap = (style: StyleSpecification | string): MLMap => {
     const map = new maplibregl.Map({
       container: containerRef.current!,
+      locale: MAP_LOCALE,
       style,
       center: [center[1], center[0]],
       // opening move: start high and flat, then sweep down into the 3D view
@@ -530,6 +569,12 @@ function TerrainMapImpl({
         // clusters below threshold: hollow rings + count
         { id: "af-clusters", type: "circle", source: "af-clusters", paint: { "circle-radius": 11, "circle-color": "#ffffff", "circle-opacity": 0.92, "circle-stroke-color": ["get", "color"], "circle-stroke-width": 2.5 } },
         { id: "af-clusters-label", type: "symbol", source: "af-clusters", layout: { "text-field": ["to-string", ["get", "n"]], "text-font": font, "text-size": 11, "text-allow-overlap": true }, paint: { "text-color": ["get", "color"] } },
+        ...["af-reports", "af-clusters"].map<LayerSpecification>((source) => ({
+          id: source + "-category", type: "symbol", source,
+          layout: { "text-field": ["get", "category_label"], "text-font": font, "text-size": 15,
+            "text-anchor": "top", "text-offset": [0, 1], "text-padding": 4 },
+          paint: { "text-color": "#101828", "text-halo-color": "#fff", "text-halo-width": 2 },
+        })),
         // cases: ground disc (size = reporters, colour = category, rim = status)
         // draped on the terrain; the upright pin is a DOM marker (see below)
         { id: "af-case-pulse", type: "circle", source: "af-case-pts", filter: ["==", ["get", "pulse"], 1], paint: { "circle-pitch-alignment": "map", "circle-radius": ["interpolate", ["linear"], ["zoom"], 8, 14, 12, 22, 15, 34], "circle-color": ["case", ["==", ["get", "critical"], 1], "#be123c", ["get", "phaseColor"]], "circle-opacity": 0.12, "circle-stroke-color": ["case", ["==", ["get", "critical"], 1], "#be123c", ["get", "phaseColor"]], "circle-stroke-width": 1.5, "circle-stroke-opacity": 0.45 } },
@@ -553,6 +598,17 @@ function TerrainMapImpl({
       }
       layers.forEach((l) => map.addLayer(l));
       // interaction
+      // A marker and its ground disc use the same hit test. Compare projected
+      // positions, including exact overlaps which zooming cannot separate.
+      const pickCase = (id: string) => {
+        const chosen = featuresRef.current.find((f) => f.id === id);
+        if (!chosen) return;
+        if (groupRef.current) {
+          const ids = pinMembers.get(map)?.get(id);
+          const nearby = ids ? featuresRef.current.filter((f) => f.id !== id && ids.has(f.id)) : [];
+          groupRef.current([chosen, ...nearby]);
+        } else onSelectRef.current?.(chosen);
+      };
       const interactive = ["af-case-disc", "af-clusters", "af-reports", ...OFFICIAL_KEYS.map((k) => `af-off-${k}-pts`), ...OFFICIAL_KEYS.map((k) => `af-off-${k}-polys`), ...OFFICIAL_KEYS.map((k) => `af-off-${k}-lines`), "af-off-rainfall-cols"];
       for (const id of interactive) {
         map.on("mouseenter", id, () => (map.getCanvas().style.cursor = "pointer"));
@@ -570,8 +626,7 @@ function TerrainMapImpl({
         let html = "";
         let picked: MapFeature | GeoFeature | null = null;
         if (hit.layer.id.startsWith("af-case")) {
-          picked = featuresRef.current.find((f) => f.id === props.id) || null;
-          onSelectRef.current?.(picked);
+          pickCase(props.id);
           return;
         } else if (hit.layer.id === "af-clusters") {
           html = clusterPopup(props);
@@ -593,7 +648,7 @@ function TerrainMapImpl({
       map.getContainer().addEventListener("af-pin-click", (ev: Event) => {
         const id = (ev as CustomEvent<string>).detail;
         popupRef.current?.remove();
-        onSelectRef.current?.(featuresRef.current.find((f) => f.id === id) || null);
+        pickCase(id);
       });
 
       // showcase orbit pauses whenever the viewer touches the map
@@ -663,7 +718,7 @@ function TerrainMapImpl({
     setSrc(map, "af-reports", built.reports);
     setSrc(map, "af-clusters", built.clusters);
     setSrc(map, "af-case-pts", built.casePts);
-    syncPins(map, built.casePts);
+    syncPins(map, built.casePts, !!groupRef.current);
     pulseRef.current = built.casePts.features.filter((f) => (f.properties as any)?.pulse === 1).length;
   };
   const applyOfficial = () => {
@@ -689,10 +744,45 @@ function TerrainMapImpl({
     const map = mapRef.current;
     if (!map || !readyRef.current) return;
     const vis = (id: string, on: boolean) => map.getLayer(id) && map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
+    if (publicOverview) {
+      const showFrom = visible.incident_cases === false ? 0 : 11.5;
+      // spots waiting for a case always keep their caption; single reports get theirs when zoomed in
+      for (const id of ["af-reports-category"]) {
+        if (map.getLayer(id)) map.setLayerZoomRange(id, showFrom, 24);
+      }
+    }
     vis("af-heat", visible.heatmap === true);
     vis("af-off-rainfall-cols", threeD);
     vis("af-off-rainfall-pts", true);
   };
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || !groupRef.current) return;
+    let frame = 0;
+    function alignLabels() {
+      if (!publicOverview || !map) return;
+      const bounds = map.getContainer().getBoundingClientRect();
+      const nodes = Array.from(pinStore.get(map)?.values() ?? []).map(m => m.getElement());
+      // Read all dimensions together after MapLibre has positioned its markers.
+      const boxes = nodes.map(el => {
+        const r = el.getBoundingClientRect();
+        const label = el.querySelector<HTMLElement>(".af-pin-label");
+        return { x:r.left + r.width / 2 - bounds.left, y:r.top - bounds.top,
+          width:r.width, height:r.height, labelWidth:label?.offsetWidth ?? 0, labelHeight:label?.offsetHeight ?? 0 };
+      });
+      pinLabelOffsets(boxes, bounds.width).forEach(({x,y},i) => {
+        nodes[i].style.setProperty("--label-shift", `${x}px ${y}px`);
+      });
+    }
+    const refresh = () => {
+      syncPins(map, built.casePts, true);
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(alignLabels);
+    };
+    frame = requestAnimationFrame(alignLabels);
+    map.on("moveend", refresh);
+    return () => { cancelAnimationFrame(frame); map.off("moveend", refresh); };
+  }, [built, ready, publicOverview]);
   useEffect(() => {
     applyInternal();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -704,7 +794,7 @@ function TerrainMapImpl({
   useEffect(() => {
     applyVisibility();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, threeD, ready]);
+  }, [visible, threeD, ready, publicOverview]);
 
   // ── 3D toggle ───────────────────────────────────────────────────────
   useEffect(() => {
@@ -728,11 +818,15 @@ function TerrainMapImpl({
     const run = () => {
       const b = new maplibregl.LngLatBounds();
       features.forEach((f) => b.extend(f.geometry.coordinates as [number, number]));
-      const wide = map.getContainer().clientWidth >= 1024;
+      const { clientWidth: width, clientHeight: height } = map.getContainer();
+      const padding = width >= 1024
+        ? fitPadding || { top: 110, bottom: 120, left: 60, right: 380 }
+        : fitPaddingNarrow || { top: 150, bottom: 80, left: 30, right: 30 };
+      // Leave room for the labels without exhausting short landscape views.
+      const sx = Math.min(1, width * 0.7 / (padding.left + padding.right));
+      const sy = Math.min(1, height * 0.7 / (padding.top + padding.bottom));
       map.fitBounds(b, {
-        // fitPadding describes desktop overlays (side panels); on a phone-width map it
-        // would leave almost no room and the fit zooms out to all of Taiwan
-        padding: wide ? fitPadding || { top: 110, bottom: 120, left: 60, right: 380 } : fitPaddingNarrow || { top: 150, bottom: 80, left: 30, right: 30 },
+        padding: { left: padding.left * sx, right: padding.right * sx, top: padding.top * sy, bottom: padding.bottom * sy },
         maxZoom: 12.5,
         duration: REDUCED_MOTION ? 0 : 2600,
         pitch: threeD ? PITCH_3D : 0,

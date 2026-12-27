@@ -19,9 +19,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Health V1 Health Get"
+                  "$ref": "#/components/schemas/ServiceHealth"
                 }
               }
             }
@@ -32,6 +30,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -46,7 +52,13 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {},
+          {
+            "BearerAuth": []
+          }
+        ]
       }
     },
     "/v1/ready": {
@@ -55,7 +67,7 @@
           "health"
         ],
         "summary": "Readiness check (includes the database)",
-        "description": "For monitoring: 200 only while the database answers. /v1/health stays a\nliveness check that needs nothing but the process itself, so a database\noutage does not make a platform restart the API.",
+        "description": "For monitoring: 200 only when the database is at the expected revision. /v1/health stays a\nliveness check that needs nothing but the process itself, so a database\noutage does not make a platform restart the API.",
         "operationId": "ready_v1_ready_get",
         "responses": {
           "200": {
@@ -63,9 +75,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Ready V1 Ready Get"
+                  "$ref": "#/components/schemas/ServiceStatus"
                 }
               }
             }
@@ -81,6 +91,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -93,7 +111,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/v1/public/platforms": {
@@ -109,9 +128,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response List Platforms V1 Public Platforms Get"
+                  "$ref": "#/components/schemas/PublicPlatformList"
                 }
               }
             }
@@ -122,6 +139,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -136,7 +161,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/v1/public/platforms/{slug}": {
@@ -163,9 +189,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Get Platform V1 Public Platforms  Slug  Get"
+                  "$ref": "#/components/schemas/PublicPlatform"
                 }
               }
             }
@@ -188,6 +212,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -200,7 +232,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/v1/public/platforms/{slug}/situation": {
@@ -250,6 +283,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -262,7 +303,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/v1/public/platforms/{slug}/map": {
@@ -340,6 +382,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -352,7 +402,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/v1/public/platforms/{slug}/cases": {
@@ -542,6 +593,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -554,7 +613,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/v1/public/platforms/{slug}/cases/{case_id}": {
@@ -614,6 +674,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -626,7 +694,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/v1/public/platforms/{slug}/cases/{case_id}/community-report": {
@@ -688,12 +757,30 @@
               }
             }
           },
+          "409": {
+            "description": "資源狀態衝突，請重新確認",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "429": {
             "description": "請求過於頻繁（頻率限制）",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -708,7 +795,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/v1/public/platforms/{slug}/reports": {
@@ -804,6 +892,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -816,7 +912,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       },
       "post": {
         "tags": [
@@ -883,12 +980,30 @@
               }
             }
           },
+          "409": {
+            "description": "資源狀態衝突，請重新確認",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "429": {
             "description": "請求過於頻繁（頻率限制）",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -903,7 +1018,89 @@
               }
             }
           }
-        }
+        },
+        "security": []
+      }
+    },
+    "/v1/public/platforms/{slug}/nearby": {
+      "post": {
+        "tags": [
+          "public"
+        ],
+        "summary": "以概略位置查詢鄰近相似災情",
+        "operationId": "nearby_v1_public_platforms__slug__nearby_post",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NearbyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NearbyResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "請求過於頻繁（頻率限制）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "伺服器內部錯誤",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": []
       }
     },
     "/v1/public/reports/{report_id}/photos": {
@@ -927,19 +1124,10 @@
           {
             "name": "X-Upload-Token",
             "in": "header",
-            "required": false,
+            "required": true,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 128
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "送出通報時回傳的 upload_token；沒有或不符時回應 404",
-              "title": "X-Upload-Token"
+              "type": "string",
+              "maxLength": 128
             },
             "description": "送出通報時回傳的 upload_token；沒有或不符時回應 404"
           }
@@ -975,12 +1163,30 @@
               }
             }
           },
+          "404": {
+            "description": "通報或上傳授權無效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "429": {
             "description": "請求過於頻繁（頻率限制）",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -995,7 +1201,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/v1/public/unsubscribe": {
@@ -1050,9 +1257,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Unsubscribe V1 Public Unsubscribe Post"
+                  "$ref": "#/components/schemas/UnsubscribeResponse"
                 }
               }
             }
@@ -1075,6 +1280,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -1087,7 +1300,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/v1/public/media/{photo_id}": {
@@ -1113,8 +1327,23 @@
           "200": {
             "description": "Successful Response",
             "content": {
-              "application/json": {
-                "schema": {}
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
               }
             }
           },
@@ -1128,12 +1357,30 @@
               }
             }
           },
+          "404": {
+            "description": "找不到檔案",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "429": {
             "description": "請求過於頻繁（頻率限制）",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -1148,7 +1395,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/v1/public/platforms/{slug}/layers": {
@@ -1198,6 +1446,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -1210,7 +1466,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/v1/public/platforms/{slug}/layers/{layer}": {
@@ -1270,6 +1527,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -1282,7 +1547,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/v1/public/radar/{stamp}.{ext}": {
@@ -1318,8 +1584,17 @@
           "200": {
             "description": "Successful Response",
             "content": {
-              "application/json": {
-                "schema": {}
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
               }
             }
           },
@@ -1333,12 +1608,30 @@
               }
             }
           },
+          "404": {
+            "description": "找不到檔案",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "429": {
             "description": "請求過於頻繁（頻率限制）",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -1353,7 +1646,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/v1/auth/login": {
@@ -1379,9 +1673,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Login V1 Auth Login Post"
+                  "$ref": "#/components/schemas/LoginResponse"
                 }
               }
             }
@@ -1396,12 +1688,30 @@
               }
             }
           },
+          "401": {
+            "description": "未登入或權杖失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "429": {
             "description": "請求過於頻繁（頻率限制）",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -1416,7 +1726,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/v1/auth/me": {
@@ -1432,9 +1743,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Me V1 Auth Me Get"
+                  "$ref": "#/components/schemas/AccountProfile"
                 }
               }
             }
@@ -1465,6 +1774,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -1495,9 +1812,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Logout V1 Auth Logout Post"
+                  "$ref": "#/components/schemas/LogoutResponse"
                 }
               }
             }
@@ -1528,6 +1843,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -1568,9 +1891,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Change Password V1 Auth Password Post"
+                  "$ref": "#/components/schemas/SessionToken"
                 }
               }
             }
@@ -1611,6 +1932,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -1676,6 +2005,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -1755,6 +2092,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -1850,6 +2195,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -1911,6 +2264,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -2027,6 +2388,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -2150,6 +2519,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -2209,6 +2586,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -2293,6 +2678,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -2353,6 +2746,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -2467,6 +2868,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -2518,6 +2927,16 @@
               }
             }
           },
+          "409": {
+            "description": "資源狀態衝突，請重新確認",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "未登入或權杖失效",
             "content": {
@@ -2544,6 +2963,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -2609,6 +3036,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -2664,6 +3099,16 @@
               }
             }
           },
+          "409": {
+            "description": "資源狀態衝突，請重新確認",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "未登入或權杖失效",
             "content": {
@@ -2690,6 +3135,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -2775,6 +3228,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -2858,6 +3319,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -2921,6 +3390,16 @@
               }
             }
           },
+          "409": {
+            "description": "資源狀態衝突，請重新確認",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "未登入或權杖失效",
             "content": {
@@ -2947,6 +3426,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -3014,6 +3501,16 @@
               }
             }
           },
+          "409": {
+            "description": "資源狀態衝突，請重新確認",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "未登入或權杖失效",
             "content": {
@@ -3040,6 +3537,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -3125,6 +3630,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -3145,7 +3658,7 @@
         "tags": [
           "platforms"
         ],
-        "summary": "Internal map (precise coordinates)",
+        "summary": "Internal map (precise coordinates require view_pii)",
         "operationId": "internal_map_v1_platforms__platform_id__map_get",
         "parameters": [
           {
@@ -3234,6 +3747,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -3436,6 +3957,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -3537,6 +4066,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -3602,6 +4139,16 @@
               }
             }
           },
+          "409": {
+            "description": "資源狀態衝突，請重新確認",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "未登入或權杖失效",
             "content": {
@@ -3628,6 +4175,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -3711,6 +4266,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -3813,6 +4376,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -3923,6 +4494,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -4008,6 +4587,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -4073,6 +4660,16 @@
               }
             }
           },
+          "409": {
+            "description": "資源狀態衝突，請重新確認",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "未登入或權杖失效",
             "content": {
@@ -4099,6 +4696,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -4184,6 +4789,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -4241,6 +4854,16 @@
               }
             }
           },
+          "409": {
+            "description": "資源狀態衝突，請重新確認",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "未登入或權杖失效",
             "content": {
@@ -4267,6 +4890,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -4363,6 +4994,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -4420,6 +5059,16 @@
               }
             }
           },
+          "409": {
+            "description": "資源狀態衝突，請重新確認",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "未登入或權杖失效",
             "content": {
@@ -4446,6 +5095,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -4545,6 +5202,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -4591,10 +5256,10 @@
                   "type": "null"
                 }
               ],
-              "description": "pending | active | community | queued | done | open",
+              "description": "pending | active | community | queued | done | open | all",
               "title": "Phase"
             },
-            "description": "pending | active | community | queued | done | open"
+            "description": "pending | active | community | queued | done | open | all"
           },
           {
             "name": "status",
@@ -4783,6 +5448,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -4866,6 +5539,125 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "伺服器內部錯誤",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/cases/{case_id}/merge": {
+      "post": {
+        "tags": [
+          "cases"
+        ],
+        "summary": "併入鄰近主案",
+        "operationId": "merge_case_v1_cases__case_id__merge_post",
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Case Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaseActionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "資源狀態衝突，請重新確認",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入或權杖失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色沒有此操作權限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "請求過於頻繁（頻率限制）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -4931,6 +5723,16 @@
               }
             }
           },
+          "409": {
+            "description": "資源狀態衝突，請重新確認",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "未登入或權杖失效",
             "content": {
@@ -4957,6 +5759,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -5024,6 +5834,16 @@
               }
             }
           },
+          "409": {
+            "description": "資源狀態衝突，請重新確認",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "未登入或權杖失效",
             "content": {
@@ -5050,6 +5870,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -5117,6 +5945,16 @@
               }
             }
           },
+          "409": {
+            "description": "資源狀態衝突，請重新確認",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "未登入或權杖失效",
             "content": {
@@ -5143,6 +5981,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -5210,6 +6056,16 @@
               }
             }
           },
+          "409": {
+            "description": "資源狀態衝突，請重新確認",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "未登入或權杖失效",
             "content": {
@@ -5236,6 +6092,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -5303,6 +6167,16 @@
               }
             }
           },
+          "409": {
+            "description": "資源狀態衝突，請重新確認",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "未登入或權杖失效",
             "content": {
@@ -5329,6 +6203,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -5396,6 +6278,16 @@
               }
             }
           },
+          "409": {
+            "description": "資源狀態衝突，請重新確認",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "未登入或權杖失效",
             "content": {
@@ -5422,6 +6314,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -5489,6 +6389,16 @@
               }
             }
           },
+          "409": {
+            "description": "資源狀態衝突，請重新確認",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "未登入或權杖失效",
             "content": {
@@ -5515,6 +6425,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -5557,8 +6475,23 @@
           "200": {
             "description": "Successful Response",
             "content": {
-              "application/json": {
-                "schema": {}
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
               }
             }
           },
@@ -5568,6 +6501,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "找不到檔案",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -5598,6 +6541,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -5675,6 +6626,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -5761,6 +6720,116 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "伺服器內部錯誤",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/reports/{report_id}/locate": {
+      "post": {
+        "tags": [
+          "cases",
+          "reports"
+        ],
+        "summary": "替沒有定位的通報補上位置，並歸到災點",
+        "operationId": "locate_report_v1_reports__report_id__locate_post",
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Report Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportInternal"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入或權杖失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色沒有此操作權限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "請求過於頻繁（頻率限制）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -5885,6 +6954,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -5942,6 +7019,16 @@
               }
             }
           },
+          "409": {
+            "description": "資源狀態衝突，請重新確認",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "未登入或權杖失效",
             "content": {
@@ -5968,6 +7055,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -6031,6 +7126,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -6091,6 +7194,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -6160,6 +7271,16 @@
               }
             }
           },
+          "409": {
+            "description": "資源狀態衝突，請重新確認",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "未登入或權杖失效",
             "content": {
@@ -6186,6 +7307,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -6248,6 +7377,16 @@
               }
             }
           },
+          "409": {
+            "description": "資源狀態衝突，請重新確認",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "未登入或權杖失效",
             "content": {
@@ -6276,6 +7415,14 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "500": {
@@ -6302,17 +7449,10 @@
           {
             "name": "x-line-signature",
             "in": "header",
-            "required": false,
+            "required": true,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Line-Signature"
+              "type": "string",
+              "maxLength": 128
             }
           }
         ],
@@ -6322,9 +7462,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Webhook V1 Line Webhook Post"
+                  "$ref": "#/components/schemas/WebhookResponse"
                 }
               }
             }
@@ -6339,12 +7477,40 @@
               }
             }
           },
+          "503": {
+            "description": "未啟用 LINE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入或權杖失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "429": {
             "description": "請求過於頻繁（頻率限制）",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "建議等待秒數",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -6359,14 +7525,104 @@
               }
             }
           }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
         }
       }
     }
   },
   "components": {
     "schemas": {
+      "AccountProfile": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "role_label": {
+            "type": "string",
+            "title": "Role Label"
+          },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Permissions"
+          },
+          "must_change_password": {
+            "type": "boolean",
+            "title": "Must Change Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "username",
+          "display_name",
+          "role",
+          "role_label",
+          "permissions",
+          "must_change_password"
+        ],
+        "title": "AccountProfile"
+      },
       "Body_community_report_v1_public_platforms__slug__cases__case_id__community_report_post": {
         "properties": {
+          "before": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "Before",
+            "description": "處理前照片"
+          },
           "files": {
             "items": {
               "type": "string",
@@ -6374,7 +7630,7 @@
             },
             "type": "array",
             "title": "Files",
-            "description": "處理完成照片，1–3 張"
+            "description": "處理後照片，1–2 張"
           },
           "note": {
             "anyOf": [
@@ -6389,21 +7645,22 @@
             "title": "Note"
           },
           "helper_name": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 60
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
+            "maxLength": 60,
             "title": "Helper Name"
+          },
+          "helper_contact": {
+            "type": "string",
+            "maxLength": 30,
+            "title": "Helper Contact"
           }
         },
         "type": "object",
         "required": [
-          "files"
+          "before",
+          "files",
+          "helper_name",
+          "helper_contact"
         ],
         "title": "Body_community_report_v1_public_platforms__slug__cases__case_id__community_report_post"
       },
@@ -6613,6 +7870,36 @@
             ],
             "title": "To Status Label"
           },
+          "helper_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Helper Name"
+          },
+          "helper_contact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Helper Contact"
+          },
+          "evidence_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Evidence Ids"
+          },
           "actor_role": {
             "type": "string",
             "title": "Actor Role"
@@ -6670,6 +7957,18 @@
             "type": "string",
             "format": "uuid",
             "title": "Platform Id"
+          },
+          "merged_into_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merged Into Id"
           },
           "cluster_id": {
             "anyOf": [
@@ -7829,6 +9128,29 @@
         ],
         "title": "LineBindRequest"
       },
+      "LocateRequest": {
+        "properties": {
+          "lat": {
+            "type": "number",
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "Lat"
+          },
+          "lon": {
+            "type": "number",
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Lon"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lat",
+          "lon"
+        ],
+        "title": "LocateRequest",
+        "description": "The position an officer found out for a report sent without one."
+      },
       "LoginRequest": {
         "properties": {
           "username": {
@@ -7850,6 +9172,42 @@
           "password"
         ],
         "title": "LoginRequest"
+      },
+      "LoginResponse": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "user": {
+            "$ref": "#/components/schemas/AccountProfile"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token",
+          "expires_at",
+          "user"
+        ],
+        "title": "LoginResponse"
+      },
+      "LogoutResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "title": "LogoutResponse"
       },
       "MapFeatureCollection": {
         "properties": {
@@ -7879,6 +9237,20 @@
         ],
         "title": "MapFeatureCollection",
         "description": "GeoJSON FeatureCollection for the internal layers (cases / clusters /\nreports)."
+      },
+      "MergeRequest": {
+        "properties": {
+          "target_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Target Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "target_id"
+        ],
+        "title": "MergeRequest"
       },
       "ModuleConfigItem": {
         "properties": {
@@ -8065,6 +9437,14 @@
           "distance_m": {
             "type": "number",
             "title": "Distance M"
+          },
+          "minutes_apart": {
+            "type": "integer",
+            "title": "Minutes Apart"
+          },
+          "similar": {
+            "type": "boolean",
+            "title": "Similar"
           }
         },
         "type": "object",
@@ -8075,9 +9455,126 @@
           "category",
           "severity",
           "status",
-          "distance_m"
+          "distance_m",
+          "minutes_apart",
+          "similar"
         ],
         "title": "NearbyCase"
+      },
+      "NearbyItem": {
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Cluster Id"
+          },
+          "case_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Id"
+          },
+          "category_label": {
+            "type": "string",
+            "title": "Category Label"
+          },
+          "town": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Town"
+          },
+          "status_label": {
+            "type": "string",
+            "title": "Status Label"
+          },
+          "last_reported_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Reported At"
+          },
+          "photos": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 3,
+            "title": "Photos"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cluster_id",
+          "case_id",
+          "category_label",
+          "town",
+          "status_label",
+          "last_reported_at",
+          "photos"
+        ],
+        "title": "NearbyItem"
+      },
+      "NearbyRequest": {
+        "properties": {
+          "lat": {
+            "type": "number",
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "Lat"
+          },
+          "lon": {
+            "type": "number",
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Lon"
+          },
+          "category": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Category"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lat",
+          "lon",
+          "category"
+        ],
+        "title": "NearbyRequest"
+      },
+      "NearbyResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NearbyItem"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "title": "Items"
+          },
+          "radius_m": {
+            "type": "integer",
+            "title": "Radius M"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "radius_m"
+        ],
+        "title": "NearbyResponse"
       },
       "PasswordChangeRequest": {
         "properties": {
@@ -9164,6 +10661,256 @@
         ],
         "title": "PublicCaseListResponse"
       },
+      "PublicCategory": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "default_severity": {
+            "type": "string",
+            "title": "Default Severity"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "default_severity"
+        ],
+        "title": "PublicCategory"
+      },
+      "PublicClusterPolicy": {
+        "properties": {
+          "required_unique_reporters": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Required Unique Reporters"
+          },
+          "radius_meters": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Radius Meters"
+          },
+          "time_window_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Window Minutes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "required_unique_reporters",
+          "radius_meters",
+          "time_window_minutes"
+        ],
+        "title": "PublicClusterPolicy"
+      },
+      "PublicOption": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "PublicOption"
+      },
+      "PublicPlatform": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "county": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "County"
+          },
+          "towns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Towns"
+          },
+          "hazards": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Hazards"
+          },
+          "hazard_labels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Hazard Labels"
+          },
+          "primary_hazard": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Hazard"
+          },
+          "report_categories": {
+            "items": {
+              "$ref": "#/components/schemas/PublicCategory"
+            },
+            "type": "array",
+            "title": "Report Categories"
+          },
+          "reporter_roles": {
+            "items": {
+              "$ref": "#/components/schemas/PublicOption"
+            },
+            "type": "array",
+            "title": "Reporter Roles"
+          },
+          "modules": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Modules"
+          },
+          "layers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Layers"
+          },
+          "map": {
+            "$ref": "#/components/schemas/PlatformMapView"
+          },
+          "cluster_policy": {
+            "$ref": "#/components/schemas/PublicClusterPolicy"
+          },
+          "contacts": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformContact"
+            },
+            "type": "array",
+            "title": "Contacts"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "email_notifications": {
+            "type": "boolean",
+            "title": "Email Notifications"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "status",
+          "county",
+          "towns",
+          "hazards",
+          "hazard_labels",
+          "primary_hazard",
+          "report_categories",
+          "reporter_roles",
+          "modules",
+          "layers",
+          "map",
+          "cluster_policy",
+          "contacts",
+          "published_at",
+          "email_notifications"
+        ],
+        "title": "PublicPlatform",
+        "description": "Allowlist for anonymous access. Private configuration stays server-side."
+      },
+      "PublicPlatformList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PublicPlatform"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "PublicPlatformList"
+      },
       "PublicReportListResponse": {
         "properties": {
           "items": {
@@ -9409,6 +11156,19 @@
             "description": "是否接收案件處理進度通知（需填 Email）",
             "default": false
           },
+          "confirmed_cluster_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed Cluster Id",
+            "description": "民眾確認為同一災點"
+          },
           "client_key": {
             "anyOf": [
               {
@@ -9423,6 +11183,7 @@
             "description": "前端產生的裝置識別，用於計算不同回報者；只儲存雜湊"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "category"
@@ -9952,6 +11713,115 @@
         ],
         "title": "ReviewRequest"
       },
+      "ServiceHealth": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "service": {
+            "type": "string",
+            "title": "Service"
+          },
+          "auth_required": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Required"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "demo_mode": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Demo Mode"
+          },
+          "channels": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channels"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "service"
+        ],
+        "title": "ServiceHealth"
+      },
+      "ServiceStatus": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "service": {
+            "type": "string",
+            "title": "Service"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "service"
+        ],
+        "title": "ServiceStatus"
+      },
+      "SessionToken": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token",
+          "expires_at"
+        ],
+        "title": "SessionToken"
+      },
       "SituationResponse": {
         "properties": {
           "platform_id": {
@@ -10183,6 +12053,24 @@
         ],
         "title": "UnsubscribeRequest"
       },
+      "UnsubscribeResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "message"
+        ],
+        "title": "UnsubscribeResponse"
+      },
       "UpdateRequest": {
         "properties": {
           "note": {
@@ -10396,14 +12284,33 @@
         ],
         "title": "ValidationError"
       },
+      "WebhookResponse": {
+        "properties": {
+          "handled": {
+            "type": "integer",
+            "title": "Handled"
+          }
+        },
+        "type": "object",
+        "required": [
+          "handled"
+        ],
+        "title": "WebhookResponse"
+      },
       "ErrorResponse": {
         "title": "ErrorResponse",
         "type": "object",
         "properties": {
           "detail": {
             "title": "Detail",
-            "type": "string",
-            "description": "錯誤說明（使用者可讀）"
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object"
+              }
+            ]
           }
         },
         "required": [

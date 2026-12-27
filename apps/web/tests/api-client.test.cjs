@@ -295,3 +295,24 @@ test("every error shown to a user is Chinese, whatever the API answers", async (
   respond = () => ({ status: 503, body: { detail: "目前上傳的照片較多，請稍候再試一次" } });
   await assert.rejects(api.uploadCasePhoto(ID, new Blob(["x"]), "after"), /目前上傳的照片較多/);
 });
+
+test("only staff calls carry the session and no request follows redirects or sends cookies", async () => {
+  setToken("staff-session");
+  respond = (url, init) => {
+    assert.equal(init.credentials, "omit");
+    assert.equal(init.redirect, "error");
+    return { status: 200, body: {} };
+  };
+  await api.login("officer", "test");
+  await api.publicPlatform("demo");
+  await api.consoleOverview(ID);
+  assert.deepEqual(calls.map((c) => c.headers.Authorization), [undefined, undefined, "Bearer staff-session"]);
+});
+
+test("a dropped response body can retry a read but never a report", async () => {
+  respond = () => ({ raw: { status: 200, ok: true, json: async () => { throw new TypeError("body interrupted"); } } });
+  await assert.rejects(api.publicPlatform("demo"), ApiError);
+  assert.equal(calls.length, 2);
+  await assert.rejects(api.submitReport("demo", {}), ApiError);
+  assert.equal(calls.length, 3);
+});

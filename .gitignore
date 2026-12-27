@@ -59,3 +59,4 @@ deploy/local/
 docs/*
 !docs/architecture.md
 !docs/INSTALL.md
+!docs/RELEASE.md

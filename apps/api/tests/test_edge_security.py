@@ -490,7 +490,7 @@ def test_body_caps_over_http(client, platform):
     assert _report(client, slug, description="字" * 2000)["status"]
 
 
-def test_three_full_size_photos_fit_the_community_report_limit(client, platform, monkeypatch):
+def test_three_full_size_photos_fit_the_community_report_limit(client, platform, monkeypatch, helper_submission):
     slug = platform["slug"]
     case_id, _ = _case(client, slug, 24.0611, 121.1611)
     assert client.post(f"/v1/cases/{case_id}/review", json={"decision": "community"}).status_code == 200
@@ -503,11 +503,13 @@ def test_three_full_size_photos_fit_the_community_report_limit(client, platform,
     assert 200_000 < len(photo) <= 300_000
     four = [("files", (f"{i}.png", io.BytesIO(photo), "image/png")) for i in range(4)]
     assert client.post(url, files=four).status_code == 413  # more bytes than three photos can be
-    small_four = [("files", (f"{i}.png", io.BytesIO(_png()), "image/png")) for i in range(4)]
-    refused = client.post(url, files=small_four)
-    assert refused.status_code == 422 and "3" in refused.json()["detail"]  # no silent slicing
-    three = [("files", (f"{i}.png", io.BytesIO(photo), "image/png")) for i in range(3)]
-    ok = client.post(url, files=three, data={"note": "清好了"})
+    small_four = helper_submission([("files", (f"{i}.png", _png(), "image/png")) for i in range(3)])
+    refused = client.post(url, **small_four)
+    assert refused.status_code == 422 and "2" in refused.json()["detail"]
+    extra = io.BytesIO()
+    noise.transpose(Image.Transpose.FLIP_TOP_BOTTOM).save(extra, "PNG")
+    three = helper_submission([("files", (f"{i}.png", photo, "image/png")) for i in range(2)], before=extra.getvalue())
+    ok = client.post(url, **three)
     assert ok.status_code == 201 and ok.json()["photos"] == 3
 
 
@@ -577,20 +579,21 @@ def test_parallel_uploads_cannot_exceed_the_photo_limit(client, platform):
     assert client.get(f"/v1/reports/{report['report_id']}").json()["report"]["photo_count"] == 5
 
 
-def test_parallel_community_reports_only_one_wins(client, platform):
+def test_parallel_community_reports_only_one_wins(client, platform, helper_submission):
     slug = platform["slug"]
     case_id, _ = _case(client, slug, 24.0711, 121.1711)
     assert client.post(f"/v1/cases/{case_id}/review", json={"decision": "community"}).status_code == 200
     url = f"/v1/public/platforms/{slug}/cases/{case_id}/community-report"
 
     def submit(_):
-        return client.post(url, files=[("files", ("done.png", io.BytesIO(_png()), "image/png"))]).status_code
+        return client.post(url, **helper_submission([("files", ("done.png", _png(), "image/png"))])).status_code
 
     with ThreadPoolExecutor(max_workers=6) as pool:
         codes = sorted(pool.map(submit, range(6)))
     assert codes == [201] + [409] * 5, codes
     detail = client.get(f"/v1/public/platforms/{slug}/cases/{case_id}").json()
-    assert detail["case"]["status"] == "community_submitted" and len(detail["photos"]) == 1
+    assert detail["case"]["status"] == "community_submitted" and not detail["photos"]
+    assert len(client.get(f"/v1/cases/{case_id}").json()["photos"]) == 2
 
 
 # ── photos of rejected / dismissed / unpublished content come down ──────

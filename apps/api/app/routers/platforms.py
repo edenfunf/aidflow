@@ -59,6 +59,10 @@ def _require(db: Session, platform_id: uuid.UUID) -> Platform:
 def detail(db: Session, platform: Platform) -> PlatformDetail:
     base = settings.WEB_PUBLIC_BASE_URL.rstrip("/")
     columns = {c.name: getattr(platform, c.name) for c in Platform.__table__.columns}
+    columns["scenario"] = {
+        **(platform.scenario or {}),
+        "report_categories": platform_service.public_config(platform)["report_categories"],
+    }
     columns["configuration"] = platform_service.client_configuration(platform.configuration)
     return PlatformDetail(
         **columns,
@@ -160,17 +164,18 @@ def overview(platform_id: uuid.UUID, db: Session = Depends(get_db),
     return ConsoleOverviewResponse(**situation_service.console_overview(db, _require(db, platform_id)))
 
 
-@router.get("/{platform_id}/map", response_model=MapFeatureCollection, summary="Internal map (precise coordinates)")
+@router.get("/{platform_id}/map", response_model=MapFeatureCollection, summary="Internal map (precise coordinates require view_pii)")
 def internal_map(
     platform_id: uuid.UUID,
     since_hours: int | None = Query(default=None, ge=1, le=24 * 30),
     include_reports: bool = True,
     db: Session = Depends(get_db),
-    _: Principal = Depends(require(Perm.view_console)),
+    principal: Principal = Depends(require(Perm.view_console)),
 ) -> MapFeatureCollection:
     since = datetime.now(timezone.utc) - timedelta(hours=since_hours) if since_hours else None
     return MapFeatureCollection(**situation_service.map_collection(
-        db, _require(db, platform_id), public=False, since=since, include_reports=include_reports
+        db, _require(db, platform_id), public=False, since=since, include_reports=include_reports,
+        precise=principal.can(Perm.view_pii),
     ))
 
 
@@ -201,11 +206,15 @@ def list_reports(
 
 @router.get("/{platform_id}/clusters", summary="Report clusters (open ones are candidates for 人工成案)")
 def list_clusters(platform_id: uuid.UUID, status_filter: str | None = Query(default=None, alias="status"),
-                  db: Session = Depends(get_db), _: Principal = Depends(require(Perm.view_console))) -> dict:
+                  db: Session = Depends(get_db), principal: Principal = Depends(require(Perm.view_console))) -> dict:
     _require(db, platform_id)
     rows = cluster_service.list_clusters(db, platform_id, status=status_filter)
-    return {"items": [situation_service.cluster_feature(c, public=False)["properties"] | {
-        "lat": c.centroid_lat, "lon": c.centroid_lon} for c in rows], "total": len(rows)}
+    items = []
+    for cluster in rows:
+        feature = situation_service.cluster_feature(cluster, public=not principal.can(Perm.view_pii))
+        lon, lat = feature["geometry"]["coordinates"]
+        items.append(feature["properties"] | {"lat": lat, "lon": lon})
+    return {"items": items, "total": len(items)}
 
 
 @router.post("/{platform_id}/clusters/{cluster_id}/promote", response_model=CaseItem,

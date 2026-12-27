@@ -19,7 +19,7 @@ from app.connectors import mailer
 from app.core.config import settings
 from app.core.errors import DomainError
 from app.db.models import Platform, PlatformModuleConfig
-from app.domain.categories import CATEGORIES
+from app.domain.categories import category_options, CATEGORIES
 from app.domain.hazards import HAZARDS, clean_custom_hazards, detect_hazards, hazard_label
 from app.modules import ModuleNotFoundError, registry
 from app.modules.scenarios import compose_profile
@@ -148,10 +148,7 @@ def create_platform(
         if keys:
             if "other" not in keys:
                 keys.append("other")
-            scenario["report_categories"] = [
-                {"key": k, "label": CATEGORIES[k].label, "default_severity": CATEGORIES[k].default_severity}
-                for k in keys
-            ]
+            scenario["report_categories"] = category_options(keys, county)
     scenario["modules"] = module_ids
     scenario["layers"] = layer_keys
 
@@ -432,7 +429,9 @@ def public_config(platform: Platform) -> dict:
         "hazards": platform.hazards or [],
         "hazard_labels": cfg.get("hazard_labels", []),
         "primary_hazard": platform.primary_hazard,
-        "report_categories": scenario.get("report_categories", []),
+        "report_categories": category_options(
+            [c["key"] for c in scenario.get("report_categories", [])] or list(CATEGORIES), platform.county
+        ),
         "reporter_roles": scenario.get("reporter_roles", []),
         "modules": platform.modules or [],
         "layers": platform.layers or [],

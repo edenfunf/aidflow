@@ -21,8 +21,9 @@ services:
     <<: *service
     environment:
       ENVIRONMENT: production
+      PUBLIC_DEPLOYMENT: "true"
       # accounts created or reset by an administrator choose their own password
-      AUTH_FORCE_PASSWORD_CHANGE: ${AUTH_FORCE_PASSWORD_CHANGE:-true}
+      AUTH_FORCE_PASSWORD_CHANGE: "true"
 
   web:
     <<: *service

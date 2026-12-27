@@ -194,7 +194,7 @@ def test_parallel_photos_for_one_report_still_stop_at_five(client, platform):
         assert len(db.scalars(select(ReportPhoto).where(ReportPhoto.report_id == uuid.UUID(made["report_id"]))).all()) == 5
 
 
-def test_community_report_decodes_once_and_loses_no_photo(client, platform, monkeypatch):
+def test_community_report_decodes_once_and_loses_no_photo(client, platform, monkeypatch, helper_submission):
     slug = platform["slug"]
     case_id = _case(client, slug)
     assert client.post(f"/v1/cases/{case_id}/review", json={"decision": "community"}).status_code == 200
@@ -202,8 +202,8 @@ def test_community_report_decodes_once_and_loses_no_photo(client, platform, monk
     real = media_service._transcode
     monkeypatch.setattr(media_service, "_transcode", lambda img, fmt: (calls.append(engine.pool.checkedout()), real(img, fmt))[1])
     url = f"/v1/public/platforms/{slug}/cases/{case_id}/community-report"
-    files = [("files", (f"{i}.png", io.BytesIO(_png()), "image/png")) for i in range(3)]
-    resp = client.post(url, files=files)
+    files = [("files", (f"{i}.png", io.BytesIO(_png()), "image/png")) for i in range(2)]
+    resp = client.post(url, **helper_submission(files))
     assert resp.status_code == 201 and resp.json()["photos"] == 3, resp.text
     assert len(calls) == 3                                  # used to be six: every photo twice
     assert calls == [0, 0, 0]                               # and with a connection held

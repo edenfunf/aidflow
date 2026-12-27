@@ -24,7 +24,7 @@ from app.domain.case_states import (
 
 _SEVERITY_LABELS = {"critical": "極高", "high": "高", "medium": "中", "low": "低"}
 _SEVERITY_ORDER = ["critical", "high", "medium", "low"]
-_CLOSED = (CaseStatus.closed.value, CaseStatus.dismissed.value)
+_CLOSED = (CaseStatus.closed.value, CaseStatus.dismissed.value, CaseStatus.merged.value)
 from app.domain.categories import REPORTER_ROLES, category_label, layer_for
 from app.services import privacy_service
 
@@ -56,26 +56,18 @@ def trend_buckets(db: Session, platform_id: uuid.UUID, *, hours: int = 24) -> li
     start = now - timedelta(hours=hours)
     buckets = {start + timedelta(hours=i): {"reports": 0, "cases_created": 0, "cases_resolved": 0} for i in range(hours)}
 
-    def bucket_of(ts: datetime) -> datetime | None:
-        if ts is None:
-            return None
-        if ts.tzinfo is None:
-            ts = ts.replace(tzinfo=timezone.utc)
-        b = ts.replace(minute=0, second=0, microsecond=0)
-        return b if b in buckets else None
-
-    for (ts,) in db.execute(select(Report.created_at).where(Report.platform_id == platform_id, Report.created_at >= start)).all():
-        b = bucket_of(ts)
-        if b:
-            buckets[b]["reports"] += 1
-    for (ts,) in db.execute(select(IncidentCase.created_at).where(IncidentCase.platform_id == platform_id, IncidentCase.created_at >= start)).all():
-        b = bucket_of(ts)
-        if b:
-            buckets[b]["cases_created"] += 1
-    for (ts,) in db.execute(select(IncidentCase.closed_at).where(IncidentCase.platform_id == platform_id, IncidentCase.closed_at >= start)).all():
-        b = bucket_of(ts)
-        if b:
-            buckets[b]["cases_resolved"] += 1
+    # PostgreSQL returns one row per populated hour, even during a surge.
+    for field, column, filters in (
+        ("reports", Report.created_at, (Report.platform_id == platform_id, Report.status != "rejected")),
+        ("cases_created", IncidentCase.created_at,
+         (IncidentCase.platform_id == platform_id, IncidentCase.merged_into_id.is_(None))),
+        ("cases_resolved", IncidentCase.closed_at,
+         (IncidentCase.platform_id == platform_id, IncidentCase.merged_into_id.is_(None))),
+    ):
+        hour = func.date_trunc("hour", column, "UTC")
+        grouped = select(hour, func.count()).where(*filters, column >= start, column < now).group_by(hour)
+        for ts, count in db.execute(grouped):
+            buckets[ts][field] = count
     return [{"start": k.isoformat(), **v} for k, v in sorted(buckets.items())]
 
 
@@ -94,7 +86,7 @@ def trend_direction(buckets: list[dict]) -> str:
 def situation(db: Session, platform: Platform) -> dict:
     pid = platform.id
     now = _now()
-    status_counts = _group(db, IncidentCase.status, IncidentCase.platform_id == pid)
+    status_counts = _group(db, IncidentCase.status, IncidentCase.platform_id == pid, IncidentCase.merged_into_id.is_(None))
     pending = sum(status_counts.get(s.value, 0) for s in PENDING_STATUSES)
     active = sum(status_counts.get(s.value, 0) for s in EMIC_STATUSES)
     community = sum(status_counts.get(s.value, 0) for s in COMMUNITY_STATUSES)
@@ -107,12 +99,18 @@ def situation(db: Session, platform: Platform) -> dict:
     )
     open_cases = total - done - dismissed
     cat_counts = _group(db, IncidentCase.category, IncidentCase.platform_id == pid,
-                        IncidentCase.status != CaseStatus.dismissed.value)
+                        IncidentCase.status.not_in(("dismissed", "merged")))
     town_counts = _group(db, IncidentCase.town, IncidentCase.platform_id == pid,
-                         IncidentCase.status != CaseStatus.dismissed.value)
+                         IncidentCase.status.not_in(("dismissed", "merged")))
     sev_counts = _group(db, IncidentCase.severity, IncidentCase.platform_id == pid,
-                        IncidentCase.status.not_in((CaseStatus.closed.value, CaseStatus.dismissed.value)))
-    last_report = db.scalar(select(func.max(Report.created_at)).where(Report.platform_id == pid))
+                        IncidentCase.status.not_in(_CLOSED))
+    last_report, total_reports, hourly, daily = db.execute(
+        select(
+            func.max(Report.created_at), func.count(),
+            func.count().filter(Report.created_at >= now - timedelta(hours=1)),
+            func.count().filter(Report.created_at >= now - timedelta(hours=24)),
+        ).where(Report.platform_id == pid, Report.status != "rejected")
+    ).one()
     last_event = db.scalar(select(func.max(CaseEvent.created_at)).where(CaseEvent.platform_id == pid))
     buckets = trend_buckets(db, pid)
     return {
@@ -130,9 +128,9 @@ def situation(db: Session, platform: Platform) -> dict:
         "cases_community_submitted": status_counts.get(CaseStatus.community_submitted.value, 0),
         "cases_done": done,
         "cases_high_risk": high_risk,
-        "reports_total": _count(db, Report, Report.platform_id == pid, Report.status != "rejected"),
-        "reports_last_hour": _count(db, Report, Report.platform_id == pid, Report.created_at >= now - timedelta(hours=1)),
-        "reports_last_24h": _count(db, Report, Report.platform_id == pid, Report.created_at >= now - timedelta(hours=24)),
+        "reports_total": total_reports,
+        "reports_last_hour": hourly,
+        "reports_last_24h": daily,
         "clusters_open": _count(db, ReportCluster, ReportCluster.platform_id == pid, ReportCluster.status == "open"),
         "trend_direction": trend_direction(buckets),
         "by_category": _ordered(cat_counts, category_label),
@@ -156,7 +154,7 @@ def console_overview(db: Session, platform: Platform) -> dict:
     close_minutes = []
     rows = db.execute(
         select(IncidentCase.created_at, IncidentCase.reviewed_at, IncidentCase.closed_at)
-        .where(IncidentCase.platform_id == pid)
+        .where(IncidentCase.platform_id == pid, IncidentCase.merged_into_id.is_(None))
     ).all()
     for created, reviewed, closed in rows:
         if created and reviewed:
@@ -171,7 +169,7 @@ def console_overview(db: Session, platform: Platform) -> dict:
     return {
         **base,
         "cases_new_last_hour": _count(db, IncidentCase, IncidentCase.platform_id == pid,
-                                      IncidentCase.created_at >= now - timedelta(hours=1)),
+                                      IncidentCase.merged_into_id.is_(None), IncidentCase.created_at >= now - timedelta(hours=1)),
         "reports_unclustered": _count(db, Report, Report.platform_id == pid, Report.cluster_id.is_(None),
                                       Report.status != "rejected"),
         "reports_rejected": _count(db, Report, Report.platform_id == pid, Report.status == "rejected"),
@@ -179,6 +177,10 @@ def console_overview(db: Session, platform: Platform) -> dict:
         "median_review_minutes": round(median(review_minutes), 1) if review_minutes else None,
         "median_close_minutes": round(median(close_minutes), 1) if close_minutes else None,
         "pending_by_severity": _severity_tiers(pending_sev),
+        "by_severity": _severity_tiers(_group(
+            db, IncidentCase.severity, IncidentCase.platform_id == pid,
+            IncidentCase.status.not_in(("dismissed", "merged")),
+        )),
         "by_reporter_role": _ordered(role_counts, lambda k: role_labels.get(k, k)),
     }
 
@@ -210,7 +212,7 @@ def case_feature(case: IncidentCase, *, public: bool) -> dict:
             "case_number": case.case_number,
             # stored values of cases created before township / address input was
             # tightened may hold free text: the public map redacts on the way out
-            "title": privacy_service.redact_text(case.title) if public else case.title,
+            "title": privacy_service.public_text(case.title) if public else case.title,
             "category": case.category,
             "category_label": category_label(case.category),
             "severity": case.severity,
@@ -218,12 +220,12 @@ def case_feature(case: IncidentCase, *, public: bool) -> dict:
             "status_label": public_label(case.status),
             "phase": phase_of(case.status),
             "track": case.track,
-            "emic_status": case.emic_status,
+            "emic_status": privacy_service.public_text(case.emic_status) if public else case.emic_status,
             "town": privacy_service.public_town(case.town) if public else case.town,
-            "location_label": privacy_service.redact_text(case.location_label) if public else case.location_label,
+            "location_label": privacy_service.public_address(case.location_label) if public else case.location_label,
             "report_count": case.report_count,
             "unique_reporter_count": case.unique_reporter_count,
-            "assigned_unit": case.assigned_unit,
+            "assigned_unit": privacy_service.public_text(case.assigned_unit) if public else case.assigned_unit,
             "created_at": case.created_at.isoformat() if case.created_at else None,
             "updated_at": case.updated_at.isoformat() if case.updated_at else None,
         },
@@ -290,31 +292,34 @@ def map_collection(
     public: bool,
     since: datetime | None = None,
     include_reports: bool = True,
+    precise: bool = True,
 ) -> dict:
     """The situation map. The public variant shows only what is still live:
     closed and dismissed cases — and the reports that formed them — are
     removed from the map (已結案災情自地圖撤除)."""
     pid = platform.id
     feats: list[dict] = []
-    cq = select(IncidentCase).where(IncidentCase.platform_id == pid)
+    cq = select(IncidentCase).where(IncidentCase.platform_id == pid, IncidentCase.merged_into_id.is_(None))
     if public:
         cq = cq.where(IncidentCase.status.not_in(_CLOSED))
     if since is not None:
         cq = cq.where(IncidentCase.created_at >= since)
     for case in db.scalars(cq.order_by(IncidentCase.created_at.desc()).limit(2000)).all():
-        feats.append(case_feature(case, public=public))
+        feats.append(case_feature(case, public=public or not precise))
     clq = select(ReportCluster).where(ReportCluster.platform_id == pid, ReportCluster.status == "open")
     if since is not None:
         clq = clq.where(ReportCluster.last_reported_at >= since)
     for cluster in db.scalars(clq.order_by(ReportCluster.last_reported_at.desc()).limit(2000)).all():
-        feats.append(cluster_feature(cluster, public=public))
+        feats.append(cluster_feature(cluster, public=public or not precise))
     if include_reports:
-        rq = select(Report).where(Report.platform_id == pid, Report.lat.is_not(None), Report.status != "rejected")
+        rq = select(Report).where(Report.platform_id == pid, Report.lat.is_not(None))
         if public:
-            finished = select(IncidentCase.id).where(IncidentCase.platform_id == pid, IncidentCase.status.in_(_CLOSED))
-            rq = rq.where((Report.case_id.is_(None)) | (Report.case_id.not_in(finished)))
+            from app.services.report_service import public_report_filter
+            rq = rq.where(public_report_filter(pid))
+        else:
+            rq = rq.where(Report.status != "rejected")
         if since is not None:
             rq = rq.where(Report.created_at >= since)
         for report in db.scalars(rq.order_by(Report.created_at.desc()).limit(5000)).all():
-            feats.append(report_feature(report, public=public))
+            feats.append(report_feature(report, public=public or not precise))
     return {"type": "FeatureCollection", "features": feats, "generated_at": _now().isoformat()}

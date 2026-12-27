@@ -68,7 +68,7 @@ def test_seed_script_keeps_the_password_and_token_off_every_command_line(tmp_pat
     shim_dir = tmp_path / "bin"
     shim_dir.mkdir()
     shim = shim_dir / "curl"
-    shim.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{argv_log}"\nexec "{real_curl}" "$@"\n')
+    shim.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{argv_log.as_posix()}"\nexec "{Path(real_curl).as_posix()}" "$@"\n', newline="\n")
     shim.chmod(0o755)
 
     # quotes, a back-slash and a dollar sign: what broke the hand-written JSON before
@@ -78,8 +78,14 @@ def test_seed_script_keeps_the_password_and_token_off_every_command_line(tmp_pat
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        env = {"PATH": f"{shim_dir}:{os.environ['PATH']}", "HOME": str(tmp_path), "ADMIN_USERNAME": "admin",
+        env = {"PATH": f"{shim_dir}{os.pathsep}{os.environ['PATH']}", "HOME": str(tmp_path), "TMPDIR": tmp_path.as_posix(),
+               **{k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR") if k in os.environ}, "ADMIN_USERNAME": "admin",
                "ADMIN_PASSWORD": secret, "API_BASE_URL": f"http://127.0.0.1:{server.server_port}", "FORCE": "1"}
+        if os.name == "nt":
+            # Git Bash prepends its bundled curl ahead of the inherited PATH.
+            init = tmp_path / "bash-env"
+            init.write_text('export PATH="$(cygpath -u "$SHIM_DIR"):$PATH"\n', newline="\n")
+            env.update(BASH_ENV=init.as_posix(), SHIM_DIR=shim_dir.as_posix())
         done = subprocess.run([shutil.which("bash"), str(script)], env=env, capture_output=True, text=True,  # nosec B603
                               timeout=60)
     finally:
@@ -103,7 +109,8 @@ def test_seed_script_keeps_the_password_and_token_off_every_command_line(tmp_pat
                                  "https://user@api.example.org"])
 def test_seed_script_refuses_a_clear_text_api_address(tmp_path, url):
     script = _seed_script()
-    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "ADMIN_USERNAME": "admin",
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "TMPDIR": tmp_path.as_posix(),
+               **{k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR") if k in os.environ}, "ADMIN_USERNAME": "admin",
            "ADMIN_PASSWORD": throwaway.strong(), "API_BASE_URL": url}
     done = subprocess.run([shutil.which("bash"), str(script)], env=env, capture_output=True, text=True,  # nosec B603
                           timeout=30)
@@ -116,7 +123,8 @@ def test_seed_script_says_when_the_account_must_change_its_password(tmp_path):
     server = HTTPServer(("127.0.0.1", 0), _SeedApi)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "ADMIN_USERNAME": "admin",
+        env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "TMPDIR": tmp_path.as_posix(),
+               **{k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR") if k in os.environ}, "ADMIN_USERNAME": "admin",
                "ADMIN_PASSWORD": throwaway.strong(), "API_BASE_URL": f"http://127.0.0.1:{server.server_port}"}
         done = subprocess.run([shutil.which("bash"), str(script)], env=env, capture_output=True, text=True,  # nosec B603
                               timeout=60)

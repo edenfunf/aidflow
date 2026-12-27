@@ -36,12 +36,14 @@ API_DIR = Path(__file__).resolve().parent.parent
 
 # lowest release of each package without a published advisory
 SECURITY_FLOORS = {
-    "starlette": (1, 3, 1),
-    "python-multipart": (0, 0, 31),
+    "starlette": (1, 11, 2),
+    "python-multipart": (0, 0, 36),
     "pillow": (13, 0, 0),
     "cryptography": (50, 0, 0),
     "pydantic-settings": (2, 14, 2),
     "psycopg-binary": (3, 3, 9),
+    "sqlalchemy": (2, 0, 59),
+    "pydantic": (2, 14, 2),
 }
 
 
@@ -80,6 +82,22 @@ def test_requirements_do_not_pin_below_the_security_floor():
 def test_installed_packages_are_at_or_above_the_security_floor():
     for name, floor in SECURITY_FLOORS.items():
         assert _as_tuple(version(name)) >= floor, f"{name} {version(name)} is below {floor}"
+
+
+def test_the_lock_file_matches_the_direct_pins_and_carries_hashes():
+    """The image installs requirements.lock with --require-hashes: a version or
+    a file that differs from what was tested is refused."""
+    text = (API_DIR / "requirements.lock").read_text(encoding="utf-8")
+    locked = dict(re.findall(r"^([a-z0-9._-]+)(?:\[[a-z,]+\])?==(\S+)", text, flags=re.M))
+    for line in _requirement_lines("requirements.txt"):
+        name, _, ver = line.partition("==")
+        name = re.sub(r"\[.*\]", "", name).lower()
+        assert locked.get(name) == ver, f"requirements.lock is out of date for {name}: regenerate it"
+    assert len(locked) > len(_requirement_lines("requirements.txt")), "indirect dependencies are missing"
+    for entry in re.split(r"\n(?=[a-z0-9])", text.strip()):
+        assert "--hash=sha256:" in entry, f"no hash: {entry.splitlines()[0]}"
+    if (API_DIR / "Dockerfile").exists():
+        assert "--require-hashes" in _dockerfile() and "-r requirements.lock" in _dockerfile()
 
 
 # ── form parsing limits on the anonymous upload endpoint ───────────────
@@ -124,6 +142,25 @@ def test_semicolon_separated_body_is_not_parsed_quadratically(client):
     elapsed = time.perf_counter() - started
     assert resp.status_code in (400, 422), resp.text
     assert elapsed < 1.0, f"form parsing took {elapsed:.2f}s"
+
+
+def test_client_chosen_charset_does_not_reach_a_slow_codec(client):
+    # Starlette < 1.11.0 decoded form fields with whatever codec the client
+    # named; "punycode" is quadratic (1.3 s for 100 KB, minutes for 1 MB)
+    # and blocked every other request. No login or token is needed here.
+    url = f"/v1/public/platforms/none/cases/{uuid.uuid4()}/community-report"
+    body = b'--b\r\nContent-Disposition: form-data; name="note"\r\n\r\n' + b"9" * 200_000 + b"\r\n--b--\r\n"
+    started = time.perf_counter()
+    resp = client.post(url, content=body, headers={"content-type": "multipart/form-data; boundary=b; charset=punycode"})
+    elapsed = time.perf_counter() - started
+    assert resp.status_code == 422, resp.text
+    assert elapsed < 1.0, f"form parsing took {elapsed:.2f}s"
+
+
+def test_a_path_with_a_trailing_newline_matches_no_route(client):
+    # Starlette < 1.11.1 routed /x%0A to /x, past any exact-path rule in front
+    assert client.get("/v1/public/platforms").status_code == 200
+    assert client.get("/v1/public/platforms%0A").status_code == 404
 
 
 # ── stored personal data stays readable across the cryptography upgrade ─

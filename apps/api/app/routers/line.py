@@ -6,6 +6,7 @@ import json
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.connectors import line
@@ -15,7 +16,11 @@ from app.services import line_service
 router = APIRouter(prefix="/v1/line", tags=["line"])
 
 
-@router.post("/webhook", summary="LINE webhook（群組加入與綁定）")
+class WebhookResponse(BaseModel):
+    handled: int
+
+
+@router.post("/webhook", response_model=WebhookResponse, summary="LINE webhook（群組加入與綁定）")
 async def webhook(request: Request, x_line_signature: str | None = Header(default=None),
                   db: Session = Depends(get_db)) -> dict:
     if not line.webhook_enabled():

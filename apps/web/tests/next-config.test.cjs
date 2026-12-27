@@ -185,7 +185,7 @@ test("the Host pattern only lets host-name characters into the policy", async ()
 });
 
 test("NEXT_PUBLIC_API_BASE_URL fixes the API origin (origin only)", async () => {
-  const { rules, warnings } = await load({ NEXT_PUBLIC_API_BASE_URL: "https://API.example.gov.tw/v1/" });
+  const { rules, warnings } = await load({ NEXT_PUBLIC_API_BASE_URL: "https://API.example.gov.tw/" });
   assert.deepEqual(warnings, []);
   for (const source of [EMBED, REST]) {
     const forSource = rulesOf(rules, source);
@@ -200,14 +200,11 @@ test("NEXT_PUBLIC_API_BASE_URL fixes the API origin (origin only)", async () => 
   assert.ok(directive(header(rulesOf(local.rules, REST)[0], "Content-Security-Policy"), "connect-src").includes("http://localhost:18000"));
 });
 
-test("an unusable NEXT_PUBLIC_API_BASE_URL is reported and ignored", async () => {
-  for (const bad of ["javascript:alert(1)", "not a url", "ftp://files.example", "https://a.example;script-src *"]) {
-    const { rules, warnings } = await load({ NEXT_PUBLIC_API_BASE_URL: bad });
-    const csp = rules.map((r) => header(r, "Content-Security-Policy") || "").join("\n");
-    assert.equal(warnings.length, 1, `${bad}: reported once`);
-    assert.equal(rulesOf(rules, REST).length, 3, `${bad}: falls back to the per-host rules`);
-    assert.doesNotMatch(csp, /alert|ftp:|script-src \*/, bad);
-    assert.equal(csp.split("\n")[0].split("script-src ").length, 2, bad);
+test("unsafe or ambiguous explicit API origins stop the build", async () => {
+  for (const bad of ["javascript:alert(1)", "not a url", "ftp://files.example", "https://a.example;script-src *",
+    "http://api.example", "https://user:pass@api.example", "https://api.example/v1/", "https://api.example?q=1",
+    "https://api.example:65536", "https://api.example#fragment"]) {
+    await assert.rejects(load({ NEXT_PUBLIC_API_BASE_URL: bad }), /NEXT_PUBLIC_API_BASE_URL/);
   }
 });
 

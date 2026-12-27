@@ -14,19 +14,19 @@ const categoryLabel = (p: Record<string, any>): string => esc(p.category_label |
 
 export function clusterPopup(p: Record<string, any>): string {
   return `<div style="min-width:160px">
-    <div style="font-size:13px;font-weight:600;color:#101828">${categoryLabel(p)}</div>
+    <div style="font-size:16px;font-weight:600;color:#101828">${categoryLabel(p)}</div>
     <div style="color:#344054">${esc(p.unique_reporter_count)} 位回報者 · ${esc(p.report_count)} 筆通報</div>
-    <div style="color:#667085;font-size:11px">尚未達成案門檻 · ${esc(p.town || "")}</div>
-    <div style="margin-top:4px;font-size:11px;color:#98a2b3">最近 ${esc(fmtTime(p.last_reported_at))}</div>
+    <div style="color:#667085;font-size:14px">已受理 · ${esc(p.town || "")}</div>
+    <div style="margin-top:4px;font-size:14px;color:#98a2b3">最近 ${esc(fmtTime(p.last_reported_at))}</div>
   </div>`;
 }
 
 export function reportPopup(p: Record<string, any>): string {
   return `<div style="min-width:160px">
-    <div style="font-size:13px;font-weight:600;color:#101828">${categoryLabel(p)}</div>
+    <div style="font-size:16px;font-weight:600;color:#101828">${categoryLabel(p)}</div>
     ${p.description ? `<div style="color:#344054">${esc(p.description)}</div>` : ""}
-    <div style="color:#667085;font-size:11px">${esc(p.location_label || p.address || p.town || "")}</div>
-    <div style="margin-top:4px;font-size:11px;color:#98a2b3">${esc(fmtTime(p.created_at))}${p.photo_count ? ` · ${esc(p.photo_count)} 張照片` : ""}</div>
+    <div style="color:#667085;font-size:14px">${esc(p.location_label || p.address || p.town || "")}</div>
+    <div style="margin-top:4px;font-size:14px;color:#98a2b3">${esc(fmtTime(p.created_at))}${p.photo_count ? ` · ${esc(p.photo_count)} 張照片` : ""}</div>
   </div>`;
 }
 
@@ -94,8 +94,8 @@ export function officialPopup(f: GeoFeature | { layer: string; properties: Recor
     rows.push(...list(p.items).slice(0, 4).map((i: any) => `${esc(i?.when || "")} · ${esc(i?.area || "")}（${esc(i?.work || "")}）`), `計畫性工作停電（非事故） · 查詢 ${esc(p.phone || "1911")}`);
   }
   return `<div style="min-width:170px">
-    <div style="font-size:11px;color:#667085">${esc(pick(LAYERS, f.layer)?.label || f.layer)}</div>
-    <div style="font-size:13px;font-weight:600;color:#101828">${esc(p.name || "")}</div>
+    <div style="font-size:14px;color:#667085">${esc(pick(LAYERS, f.layer)?.label || f.layer)}</div>
+    <div style="font-size:16px;font-weight:600;color:#101828">${esc(p.name || "")}</div>
     ${rows.filter(Boolean).map((r) => `<div style="color:#344054">${r}</div>`).join("")}
   </div>`;
 }

@@ -14,15 +14,17 @@ import ConsoleShell from "@/components/ConsoleShell";
 import LayerPanel from "@/components/LayerPanel";
 import EventFeed from "@/components/EventFeed";
 import IntelPanel from "@/components/console/IntelPanel";
+import LocateDialog from "@/components/console/LocateDialog";
 import LinePanel, { LineStatusBanner } from "@/components/console/LinePanel";
 import { CategoryBadge } from "@/lib/categoryIcons";
 import TrendChart, { BreakdownBars } from "@/components/TrendChart";
 import { EmptyState, ErrorBox, SeverityTag, Skeleton, StatusPill } from "@/components/ui";
 import { api } from "@/lib/api";
+import { groupNearbyCases } from "@/lib/caseGroups";
 import { useMe } from "@/lib/auth";
 import { useDemoMode } from "@/lib/useDemoMode";
 import { fmtAgo, fmtDuration, fmtTime } from "@/lib/format";
-import { CATEGORY_LABEL, LAYERS, ROLE_LABEL, SEVERITY_HEX, SEVERITY_LABEL, SEVERITY_ORDER } from "@/lib/labels";
+import { CATEGORY_LABEL, CATEGORY_LAYER, LAYERS, ROLE_LABEL, SEVERITY_HEX, SEVERITY_LABEL, SEVERITY_ORDER } from "@/lib/labels";
 import type { AuditEvent, CaseItem, ClusterRow, ConsoleOverview, GeoFeature, LayerStatusItem, LineStatus, MapFeature, MapFeatureCollection, PlatformDetail, ReportInternal, Severity } from "@/lib/types";
 import { countsByLayer, keepIfSame, useOfficialLayers, useVisibleLayers } from "@/lib/usePortal";
 import { portalHref, consoleHref, routeId } from "@/lib/safeUrl";
@@ -35,13 +37,16 @@ const WEATHER_LAYERS = ["radar", "rainfall", "official_alert", "water", "reservo
 const REPORTS_PAGE = 60;
 const REPORTS_MAX = 500;
 
-type QueueTab = "open" | "pending" | "active" | "community" | "done";
+type QueueTab = "all" | "open" | "pending" | "active" | "community" | "submitted" | "done";
+const queueFilter = (key: QueueTab) => key === "submitted" ? { status: "community_submitted" } : { phase: key };
 const QUEUE_TABS: { key: QueueTab; label: string }[] = [
+  { key: "all", label: "全部" },
   // every case that is not finished yet: 待審核 + EMIC 處理中 + 民眾協助
   { key: "open", label: "全部未結案" },
   { key: "pending", label: "待審核" },
   { key: "active", label: "EMIC 處理中" },
   { key: "community", label: "民眾協助" },
+  { key: "submitted", label: "待確認完成" },
   { key: "done", label: "已結案" },
 ];
 
@@ -55,16 +60,16 @@ function actionLabel(c: CaseItem): string {
 function SeverityCard({ severity, count, pending, active, onClick }: { severity: Severity; count: number; pending: number; active: boolean; onClick: () => void }) {
   const hex = SEVERITY_HEX[severity];
   return (
-    <button type="button" onClick={onClick} title="點選以篩選此嚴重度" className={`af-kpi relative overflow-hidden text-left ${active ? "ring-2" : ""}`} style={{ ["--tw-ring-color" as string]: hex }}>
+    <button type="button" onClick={onClick} aria-pressed={active} title="點選以篩選此嚴重度" className={`af-kpi relative overflow-hidden text-left ${active ? "ring-2" : ""}`} style={{ ["--tw-ring-color" as string]: hex }}>
       <span className="absolute inset-y-0 left-0 w-1.5" style={{ background: hex }} />
       <div className="flex items-baseline justify-between gap-2 pl-1.5">
-        <span className="text-[16px] font-semibold" style={{ color: hex }}>
-          嚴重度 {SEVERITY_LABEL[severity]}
+        <span className="text-[16px] font-semibold" style={{ color: `var(--sev-${severity})` }}>
+          <span className="max-sm:sr-only">嚴重度 </span>{SEVERITY_LABEL[severity]}
         </span>
-        {pending ? <span className="rounded-full px-2 py-0.5 text-[13px] font-semibold text-white" style={{ background: hex }}>{pending} 待審核</span> : null}
+        {pending ? <span className="hidden rounded-full px-2 py-0.5 text-[13px] font-semibold md:inline text-[var(--ink)] bg-[var(--surface-3)]">{pending} 待審核</span> : null}
       </div>
       <div className="mt-1 pl-1.5 text-[34px] font-bold leading-none tabular-nums text-[var(--ink)]">{count}</div>
-      <div className="mt-1 pl-1.5 text-[14px] text-[var(--muted)]">進行中災情</div>
+      <div className="mt-1 pl-1.5 text-[14px] text-[var(--muted)]">全部案件（含已結案）</div>
     </button>
   );
 }
@@ -77,7 +82,13 @@ export default function PlatformConsolePage() {
   const [overview, setOverview] = useState<ConsoleOverview | null>(null);
   const [map, setMap] = useState<MapFeatureCollection | null>(null);
   const [cases, setCases] = useState<CaseItem[]>([]);
-  const [queueCounts, setQueueCounts] = useState<Record<QueueTab, number>>({ open: 0, pending: 0, active: 0, community: 0, done: 0 });
+  // The overview uses the same phase definitions as the unfiltered queue.
+  const queueCounts: Record<QueueTab, number> = {
+    all: overview?.cases_total ?? 0, open: overview?.cases_open ?? 0,
+    pending: overview?.cases_pending ?? 0, active: overview?.cases_active ?? 0,
+    community: overview?.cases_community ?? 0, submitted: overview?.cases_community_submitted ?? 0,
+    done: overview?.cases_done ?? 0,
+  };
   const [clusters, setClusters] = useState<ClusterRow[]>([]);
   const [reports, setReports] = useState<ReportInternal[]>([]);
   const [statuses, setStatuses] = useState<LayerStatusItem[]>([]);
@@ -95,6 +106,8 @@ export default function PlatformConsolePage() {
     requestAnimationFrame(() => tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
   };
   const [busy, setBusy] = useState<string | null>(null);
+  const [locating, setLocating] = useState<ReportInternal | null>(null);
+  const [locateNote, setLocateNote] = useState("");
   const [threeD, setThreeD] = useState(false);
   // reports with no position never join a spot, so they would otherwise be invisible outside 「最新通報」;
   // they come from their own query, not from the latest-reports page, so older ones stay listed
@@ -132,10 +145,75 @@ export default function PlatformConsolePage() {
     tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [focusReport, focusFound, tab, reportsLimit]);
 
-  const [queue, setQueue] = useState<QueueTab>("pending");
+  const [queue, setQueue] = useState<QueueTab>("all");
   const [category, setCategory] = useState("");
   const [town, setTown] = useState("");
   const [severity, setSeverity] = useState<Severity | "">("");
+
+  const [group, setGroup] = useState<string[]>([]);
+  const [restored, setRestored] = useState(false);
+  const [limit, setLimit] = useState(200);
+  const [total, setTotal] = useState(0);
+  const queueKey = JSON.stringify([id, queue, severity, category, town]);
+  const [loadedQueue, setLoadedQueue] = useState("");
+  const [failedQueue, setFailedQueue] = useState("");
+  const changingQueue = loadedQueue !== queueKey;
+  const requestSeq = useRef(0);
+  const mapRef = useRef<HTMLElement>(null);
+  const hasFilters = Boolean(severity || town || category);
+  const queueRef = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const initial = QUEUE_TABS.find((t) => t.key === q.get("queue"));
+    setQueue(initial?.key || "all");
+    setSeverity(SEVERITY_ORDER.find((v) => v === q.get("severity")) || "");
+    setTown(q.get("town") || "");
+    setCategory(q.get("category") || "");
+    setLayerPanel(q.get("panel") === "1");
+    setThreeD(q.get("terrain") === "1");
+    const focus = routeId(q.get("focus"));
+    if (focus) setSelectedId("case:" + focus);
+    const selection = q.get("group")?.split(",").slice(0, 32).map(routeId).filter(Boolean);
+    if (selection?.length && selection.includes(focus)) setGroup(selection.map((key) => "case:" + key));
+    setRestored(true);
+  }, [id]);
+
+  const filters = new URLSearchParams({ queue });
+  if (severity) filters.set("severity", severity);
+  if (town) filters.set("town", town);
+  if (category) filters.set("category", category);
+  if (threeD) filters.set("terrain", "1");
+  if (layerPanel) filters.set("panel", "1");
+  const filterText = filters.toString();
+  // Carry the visible selection through the detail link, without serialising map data.
+  const detailFilters = new URLSearchParams(filters);
+  if (group.length && group.length <= 32) detailFilters.set("group", group.map((key) => key.slice(5)).join(","));
+  const caseHref = (caseId: string) => consoleHref(id, caseId) + "?" + detailFilters + "&focus=" + routeId(caseId);
+  useEffect(() => {
+    if (!restored) return;
+    const query = new URLSearchParams(window.location.search);
+    for (const k of ["queue", "severity", "category", "town", "terrain", "panel", "focus", "group"]) query.delete(k);
+    new URLSearchParams(filterText).forEach((v, k) => query.set(k, v));
+    if (selectedId?.startsWith("case:")) query.set("focus", selectedId.slice(5));
+    window.history.replaceState(null, "", consoleHref(id) + "?" + query);
+  }, [filterText, restored, id, selectedId]);
+
+  function clearSelection() {
+    if (queueRef.current) queueRef.current.scrollTop = 0;
+    setSelectedId(null);
+    setGroup([]);
+    setLimit(200);
+  }
+  function chooseQueue(next: QueueTab) {
+    clearSelection();
+    setQueue(next);
+  }
+  function chooseCard(next: QueueTab, level: Severity | "" = "") {
+    chooseQueue(next);
+    setTown("");
+    setCategory("");
+    setSeverity(level);
+  }
 
   const load = useCallback(async () => {
     try {
@@ -149,15 +227,31 @@ export default function PlatformConsolePage() {
     }
   }, [id]);
   const loadCases = useCallback(() => {
-    api
-      .consoleCases(id, { phase: queue, sort: queue === "done" ? "updated_desc" : "severity_desc", category: category || undefined, town: town || undefined, severity: severity || undefined, limit: 200 })
-      .then((r) => setCases(r.items))
-      .catch(() => undefined);
-    // tab badges
-    Promise.all(QUEUE_TABS.map((t) => api.consoleCases(id, { phase: t.key, limit: 1 }).then((r) => [t.key, r.total] as const)))
-      .then((pairs) => setQueueCounts(Object.fromEntries(pairs) as Record<QueueTab, number>))
-      .catch(() => undefined);
-  }, [id, queue, category, town, severity]);
+    if (!restored) return;
+    const seq = ++requestSeq.current;
+    const fetchQueue = async () => {
+      const items: CaseItem[] = [];
+      let count = 0;
+      do {
+        const page = await api.consoleCases(id, {
+          ...queueFilter(queue), sort: queue === "done" ? "updated_desc" : "severity_desc",
+          category: category || undefined, town: town || undefined, severity: severity || undefined,
+          limit: Math.min(500, limit - items.length), offset: items.length,
+        });
+        if (seq !== requestSeq.current) return;
+        items.push(...page.items);
+        count = page.total;
+        if (!page.items.length) break;
+      } while (items.length < Math.min(count, limit));
+      setLoadedQueue(queueKey);
+      setFailedQueue("");
+      setCases(items);
+      setTotal(count);
+    };
+    fetchQueue().catch(() => {
+      if (seq === requestSeq.current) setFailedQueue(queueKey);
+    });
+  }, [id, queue, category, town, severity, restored, limit, queueKey]);
   const loadSide = useCallback(() => {
     api.consoleClusters(id, { status: "open" }).then((r) => setClusters(r.items)).catch(() => undefined);
     const seq = ++reportsSeq.current;
@@ -204,12 +298,49 @@ export default function PlatformConsolePage() {
   const layerKey = (platform?.layers ?? []).join(",");
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const layers = useMemo(() => platform?.layers ?? [], [layerKey]);
-  const { visible, toggle } = useVisibleLayers(layers, "console");
+  const { visible, toggle, setVisible } = useVisibleLayers(layers, "console", id);
   const fetcher = useCallback((layer: string) => api.consoleLayer(id, layer), [id]);
   const official = useOfficialLayers(layers, visible, fetcher);
   const features = useMemo(() => map?.features ?? [], [map]);
   const counts = useMemo(() => countsByLayer(features), [features]);
-  const onSelect = useCallback((f: MapFeature | GeoFeature | null) => setSelectedId(f ? (f as MapFeature).id ?? null : null), []);
+  const showOnMap = (c: CaseItem) => {
+    if (!group.includes("case:" + c.id)) setGroup([]);
+    setSelectedId("case:" + c.id);
+    setVisible((v) => ({ ...v, incident_cases: true, [CATEGORY_LAYER[c.category] || "other"]: true }));
+  };
+  const onGroup = useCallback((rows: MapFeature[]) => {
+    setLayerPanel(false);
+    setGroup(rows.map((f) => f.id));
+    setSelectedId(rows[0].id);
+  }, []);
+  const onSelect = useCallback((f: MapFeature | GeoFeature | null) => {
+    const caseId = f?.properties.case_id;
+    const pin = caseId && features.find((v) => v.id === "case:" + caseId);
+    if (pin) { onGroup([pin]); return; }
+    setGroup([]);
+    setSelectedId(f?.id ?? null);
+    if (f?.properties.layer === "report_clusters") {
+      setTab("clusters");
+      requestAnimationFrame(() => document.getElementById(f.id)?.scrollIntoView({ block: "center" }));
+    }
+  }, [features, onGroup]);
+  // possible duplicates are listed next to each other wherever they can still be merged
+  const grouped = queue === "pending" || queue === "open";
+  const caseGroups = useMemo(() => (grouped ? groupNearbyCases(cases) : cases.map((c) => [c])), [grouped, cases]);
+  const groupRows = group.map((key) => features.find((f) => f.id === key)).filter((v): v is MapFeature => !!v);
+  const hasGroup = groupRows.length > 0;
+  useEffect(() => {
+    // Wait for React to mount the results before moving focus from the map.
+    if (!hasGroup || window.innerWidth >= 1280) return;
+    const region = document.getElementById("selected-cases");
+    region?.focus({ preventScroll: true });
+    region?.scrollIntoView({ block: "center" });
+  }, [group, hasGroup]);
+  useEffect(() => {
+    if (!selectedId || !queueRef.current) return;
+    const row = document.getElementById("row-" + selectedId);
+    if (row) queueRef.current.scrollTop = row.offsetTop - queueRef.current.clientHeight / 3;
+  }, [selectedId, cases]);
 
   async function promote(clusterId: string) {
     setBusy(clusterId);
@@ -316,24 +447,24 @@ export default function PlatformConsolePage() {
         </div>
       </div>
 
-      <div className="mb-4">
-        <LineStatusBanner status={line} onOpen={() => openTab("line")} />
-      </div>
+      {can("manage_line") && line && (
+        <div className="mb-4"><LineStatusBanner status={line} onOpen={() => openTab("line")} /></div>
+      )}
 
       {/* severity tiers first: what matters most is what is most severe */}
-      <div className="af-kpi-row mb-4 flex gap-3 overflow-x-auto pb-1 md:grid md:grid-cols-3 md:overflow-visible md:pb-0 xl:grid-cols-6">
+      <div className="af-kpi-row mb-3 grid grid-cols-3 gap-2 md:gap-3 xl:grid-cols-6">
         {overview ? (
           <>
             {SEVERITY_ORDER.map((s) => (
-              <SeverityCard key={s} severity={s} count={openBySev[s] || 0} pending={pendingBySev[s] || 0} active={severity === s} onClick={() => setSeverity(severity === s ? "" : s)} />
+              <SeverityCard key={s} severity={s} count={openBySev[s] || 0} pending={pendingBySev[s] || 0} active={severity === s} onClick={() => chooseCard("all", s)} />
             ))}
-            <button type="button" onClick={() => setQueue("pending")} className="af-kpi text-left" style={{ borderColor: overview.cases_pending ? "var(--st-pending)" : undefined }}>
+            <button type="button" onClick={() => chooseCard("pending")} className="af-kpi text-left" style={{ borderColor: overview.cases_pending ? "var(--st-pending)" : undefined }}>
               <div className="text-[16px] font-semibold text-[var(--st-pending)]">待審核</div>
               <div className="mt-1 text-[34px] font-bold leading-none tabular-nums text-[var(--ink)]">{overview.cases_pending}</div>
               <div className="mt-1 text-[14px] text-[var(--muted)]">{overview.median_review_minutes != null ? `審核中位 ${fmtDuration(overview.median_review_minutes)}` : "需決定處理方式"}</div>
             </button>
-            <button type="button" onClick={() => setQueue("community")} className="af-kpi text-left" style={{ borderColor: overview.cases_community_submitted ? "var(--st-community)" : undefined }}>
-              <div className="text-[16px] font-semibold text-[var(--st-community)]">待確認完成</div>
+            <button type="button" onClick={() => chooseCard("submitted")} className="af-kpi text-left" style={{ borderColor: overview.cases_community_submitted ? "var(--st-community)" : undefined }}>
+              <div className="text-[16px] font-semibold text-[var(--st-community)]"><span className="sm:hidden">待確認</span><span className="hidden sm:inline">待確認完成</span></div>
               <div className="mt-1 text-[34px] font-bold leading-none tabular-nums text-[var(--ink)]">{overview.cases_community_submitted}</div>
               <div className="mt-1 text-[14px] text-[var(--muted)]">民眾已上傳處理照片</div>
             </button>
@@ -347,16 +478,17 @@ export default function PlatformConsolePage() {
         {/* queue */}
         <aside className="af-panel flex min-w-0 flex-col xl:order-2 xl:col-span-5">
           <div className="border-b p-3" style={{ borderColor: "var(--line)" }}>
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="grid grid-cols-2 items-center gap-1.5 sm:flex sm:flex-wrap">
               {QUEUE_TABS.map((t) => (
-                <button key={t.key} type="button" onClick={() => setQueue(t.key)} className={`inline-flex items-center gap-1.5 rounded-md px-3 py-2 text-[16px] font-medium transition ${queue === t.key ? "bg-[var(--brand)] text-white" : "bg-[var(--surface-3)] text-[var(--ink-2)] hover:text-[var(--ink)]"}`}>
+                <button key={t.key} type="button" onClick={() => chooseQueue(t.key)} aria-pressed={queue === t.key} className={`inline-flex min-h-11 items-center justify-between gap-1 rounded-md px-2 py-2 text-[16px] first:max-sm:col-span-2 font-medium transition ${queue === t.key ? "bg-[var(--brand)] text-white" : "bg-[var(--surface-3)] text-[var(--ink-2)] hover:text-[var(--ink)]"}`}>
                   {t.label}
-                  <span className={`rounded-full px-1.5 text-[13px] ${queue === t.key ? "bg-white/20" : "bg-white text-[var(--muted)]"}`}>{queueCounts[t.key]}</span>
+                  {/* the counts cover the whole event: hide them while the list is narrowed */}
+                  {!hasFilters && <span className={`rounded-full px-1.5 text-[13px] ${queue === t.key ? "bg-white/20" : "bg-white text-[var(--muted)]"}`}>{queueCounts[t.key]}</span>}
                 </button>
               ))}
             </div>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              <select className="af-input !w-auto !py-1.5 !text-[15px]" value={severity} onChange={(e) => setSeverity(e.target.value as Severity | "")}>
+            <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+              <select className="af-input min-h-11 min-w-0 !px-2 !py-1.5 !text-[16px] last:max-sm:col-span-2" value={severity} aria-label="嚴重度" onChange={(e) => { clearSelection(); setSeverity(e.target.value as Severity | ""); }}>
                 <option value="">所有嚴重度</option>
                 {SEVERITY_ORDER.map((s) => (
                   <option key={s} value={s}>
@@ -364,7 +496,7 @@ export default function PlatformConsolePage() {
                   </option>
                 ))}
               </select>
-              <select className="af-input !w-auto !py-1.5 !text-[15px]" value={town} onChange={(e) => setTown(e.target.value)}>
+              <select className="af-input min-h-11 min-w-0 !px-2 !py-1.5 !text-[16px] last:max-sm:col-span-2" value={town} aria-label="鄉鎮" onChange={(e) => { clearSelection(); setTown(e.target.value); }}>
                 <option value="">所有鄉鎮</option>
                 {(platform?.towns || []).map((t) => (
                   <option key={t} value={t}>
@@ -372,7 +504,7 @@ export default function PlatformConsolePage() {
                   </option>
                 ))}
               </select>
-              <select className="af-input !w-auto !py-1.5 !text-[15px]" value={category} onChange={(e) => setCategory(e.target.value)}>
+              <select className="af-input min-h-11 min-w-0 !px-2 !py-1.5 !text-[16px] last:max-sm:col-span-2" value={category} aria-label="災情類別" onChange={(e) => { clearSelection(); setCategory(e.target.value); }}>
                 <option value="">所有類別</option>
                 {((platform?.scenario?.report_categories as { key: string; label: string }[]) || []).map((c) => (
                   <option key={c.key} value={c.key}>
@@ -381,23 +513,58 @@ export default function PlatformConsolePage() {
                 ))}
               </select>
             </div>
-            {queue === "pending" ? <div className="mt-2 text-[14px] text-[var(--muted)]">依嚴重程度排序。審核後才會進入案件佇列。</div> : null}
-            {queue === "open" ? <div className="mt-2 text-[14px] text-[var(--muted)]">所有尚未結案的案件（待審核、EMIC 處理中、民眾協助），依嚴重程度排序。</div> : null}
+            {hasFilters && (
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                <span role="status">{!changingQueue && `篩選結果 ${total} 件`}</span>
+                <button type="button" className="af-btn af-btn-secondary min-h-11" onClick={() => chooseCard(queue)}>清除篩選</button>
+              </div>
+            )}
+            {queue === "pending" ? <div className="mt-2 text-[14px] text-[var(--muted)]">依嚴重程度排序，500 公尺、24 小時內的相似災情排在一起。審核後才會進入案件佇列。</div> : null}
+            {queue === "open" ? <div className="mt-2 text-[14px] text-[var(--muted)]">所有尚未結案的案件（待審核、EMIC 處理中、民眾協助），依嚴重程度排序，500 公尺、24 小時內的相似災情排在一起。</div> : null}
           </div>
-          <ul className="max-h-[640px] flex-1 divide-y overflow-y-auto xl:max-h-[calc(100vh-360px)]" style={{ borderColor: "var(--line)" }}>
-            {cases.length === 0 ? (
+          {groupRows.length > 0 && (
+            <section id="selected-cases" tabIndex={-1} className="border-b border-[var(--line)] bg-[var(--surface-2)] p-3" aria-label="地圖選取案件">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <strong>地圖選取 · {groupRows.length} 件</strong>
+                <button type="button" className="af-btn af-btn-secondary" onClick={clearSelection}>清除選取</button>
+              </div>
+              <div className="max-h-48 space-y-1 overflow-y-auto">
+                {groupRows.map((f) => (
+                  <div key={f.id} className="flex items-center gap-2">
+                    <button type="button" aria-pressed={selectedId === f.id} onClick={() => setSelectedId(f.id)}
+                      className="min-w-0 flex-1 rounded-md border border-[var(--line)] p-2 text-left aria-pressed:border-[var(--focus)] aria-pressed:bg-[var(--surface-3)]">
+                      <strong>{f.properties.category_label}</strong> · {f.properties.status_label}
+                      <span className="block text-sm">{f.properties.case_number} · {fmtTime(f.properties.created_at)}</span>
+                    </button>
+                    <Link href={caseHref(f.properties.case_id)} className="af-btn af-btn-secondary min-h-11" aria-label={`查看 ${f.properties.case_number} 詳情`}>詳情</Link>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+          <ul ref={queueRef} className="relative max-h-[640px] flex-1 divide-y overflow-y-auto xl:max-h-[calc(100vh-360px)]" style={{ borderColor: "var(--line)" }}>
+            {failedQueue === queueKey ? (
+              <li role="alert" className="p-4">
+                未能載入案件。<button type="button" className="af-btn af-btn-secondary min-h-11" onClick={() => { setFailedQueue(""); loadCases(); }}>重新載入</button>
+              </li>
+            ) : changingQueue ? (
+              <li role="status" className="p-4">正在載入案件…</li>
+            ) : cases.length === 0 ? (
               <li className="p-6 text-center text-[16px] text-[var(--muted)]">{queue === "pending" ? "目前沒有待審核的災情。" : "沒有符合條件的案件。"}</li>
             ) : (
-              cases.map((c) => (
-                <li key={c.id} className={`af-row-hover relative cursor-pointer py-3 pl-5 pr-3 ${selectedId === `case:${c.id}` ? "bg-[var(--surface-2)]" : ""}`} onClick={() => setSelectedId(`case:${c.id}`)}>
+              caseGroups.flatMap((rows) => rows.map((c, i) => (
+                <li key={c.id} id={"row-case:" + c.id} className={`af-row-hover relative ${i ? "ml-5" : ""} cursor-pointer py-3 pl-5 pr-3 ${selectedId === `case:${c.id}` ? "bg-[var(--surface-2)]" : ""}`} onClick={() => showOnMap(c)}>
                   <span className="absolute inset-y-0 left-0 w-1.5" style={{ background: SEVERITY_HEX[c.severity] }} />
+                  {rows.length > 1 && i === 0 && (
+                    <div className="mb-1.5 text-[15px] font-semibold text-[var(--ink)]">相近災情 {rows.length} 件，可能是同一事件，請開啟待審核案件比對併案</div>
+                  )}
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2 text-[13px] text-[var(--muted)]">
                         <span className="font-mono">{c.case_number}</span>
                         <SeverityTag severity={c.severity} />
                       </div>
-                      <Link href={consoleHref(id, c.id)} className="mt-0.5 flex items-center gap-2 text-[17px] font-semibold text-[var(--ink)] hover:underline" onClick={(e) => e.stopPropagation()}>
+                      <Link href={caseHref(c.id)} className="mt-0.5 flex items-center gap-2 text-[17px] font-semibold text-[var(--ink)] hover:underline" onClick={(e) => e.stopPropagation()}>
                         <CategoryBadge category={c.category} size={28} />
                         <span className="truncate">{c.title}</span>
                       </Link>
@@ -408,32 +575,44 @@ export default function PlatformConsolePage() {
                     </div>
                     <div className="flex flex-none flex-col items-end gap-1.5">
                       <StatusPill status={c.status} phase={c.phase} console />
-                      <Link href={consoleHref(id, c.id)} className={`af-btn ${c.status === "pending_review" || c.status === "community_submitted" ? "af-btn-primary" : "af-btn-secondary"}`} onClick={(e) => e.stopPropagation()}>
+                      <button type="button" className="af-btn af-btn-secondary min-h-11"
+                        aria-label={"在地圖定位 " + c.case_number} onClick={(e) => {
+                          e.stopPropagation();
+                          showOnMap(c);
+                          if (window.innerWidth < 1280) {
+                            setLayerPanel(false);
+                            mapRef.current?.scrollIntoView({ block: "center" });
+                          }
+                        }}>
+                        地圖定位
+                      </button>
+                      <Link href={caseHref(c.id)} className={`af-btn min-h-11 w-full ${c.status === "pending_review" || c.status === "community_submitted" ? "af-btn-primary" : "af-btn-secondary"}`} onClick={(e) => e.stopPropagation()}>
                         {actionLabel(c)}
                       </Link>
                     </div>
                   </div>
                 </li>
-              ))
+              )))
             )}
           </ul>
+          {!changingQueue && failedQueue !== queueKey && total > cases.length && <button type="button" className="af-btn af-btn-secondary m-3" onClick={() => setLimit((n) => n + 200)}>載入更多（{cases.length} / {total}）</button>}
         </aside>
 
         {/* map */}
-        <section className="af-panel relative min-w-0 overflow-hidden xl:order-1 xl:col-span-7">
+        <section ref={mapRef} className="af-panel relative min-w-0 overflow-hidden xl:order-1 xl:col-span-7">
           <div className="h-[560px] xl:h-[calc(100vh-240px)] xl:min-h-[620px]">
             {platform ? (
-              <TerrainMap center={center} zoom={platform.configuration?.map?.zoom ?? 11} features={features} officialLayers={official} visible={visible} enabledLayers={layers} selectedId={selectedId} onSelect={onSelect} threeD={threeD} fitToData fitPadding={{ top: 80, bottom: 60, left: 260, right: 40 }} />
+              <TerrainMap center={center} zoom={platform.configuration?.map?.zoom ?? 11} features={features} officialLayers={official} visible={visible} enabledLayers={layers} selectedId={selectedId} onSelect={onSelect} onGroup={onGroup} threeD={threeD} fitToData fitPadding={{ top: 140, bottom: 60, left: layerPanel ? 300 : 96, right: 96 }}
+                fitPaddingNarrow={{ top: 140, bottom: 60, left: 92, right: 92 }} />
             ) : (
               <Skeleton className="h-full w-full" />
             )}
           </div>
           <div className="absolute left-2 top-2 z-[5] w-[240px] max-w-[calc(100%-1rem)]">
-            {/* on a phone the panel would cover the map, so it folds away behind a toggle */}
-            <button type="button" onClick={() => setLayerPanel((v) => !v)} className="af-btn af-btn-secondary mb-1 w-full justify-center sm:hidden">
-              圖層與圖例 {layerPanel ? "▲" : "▼"}
+            <button type="button" onClick={() => setLayerPanel((v) => !v)} aria-expanded={layerPanel} className="af-btn af-btn-secondary mb-1 shadow-md">
+              {layerPanel ? "收合地圖篩選 ▲" : "地圖篩選與圖例 ▼"}
             </button>
-            <div className={`af-panel max-h-[620px] overflow-y-auto p-3 shadow-md ${layerPanel ? "" : "hidden sm:block"}`}>
+            <div className={`af-panel max-h-[480px] overflow-y-auto p-3 shadow-md ${layerPanel ? "" : "hidden"}`}>
               <div className="mb-2 flex items-center gap-1.5">
                 <button type="button" className={`af-hud-chip ${threeD ? "af-hud-chip-on" : ""}`} onClick={() => setThreeD((v) => !v)}>
                   {threeD ? "3D 地形" : "2D"}
@@ -465,6 +644,11 @@ export default function PlatformConsolePage() {
         </section>
       </div>
 
+      {locating && (
+        <LocateDialog platformId={id} report={locating} center={center} zoom={platform?.configuration?.map?.zoom ?? 11}
+          onClose={() => setLocating(null)}
+          onDone={(message) => { setLocating(null); setLocateNote(message); load(); loadSide(); loadCases(); }} />
+      )}
       {/* lower section */}
       <div ref={tabsRef} className="mt-4 grid gap-4 xl:grid-cols-12">
         <section className="af-panel min-w-0 xl:col-span-8">
@@ -480,12 +664,13 @@ export default function PlatformConsolePage() {
                 ["feed", "事件紀錄"],
               ] as const
             ).map(([k, label]) => (
-              <button key={k} type="button" onClick={() => setTab(k)} className={`rounded px-3 py-2 text-[15px] ${tab === k ? "bg-[var(--surface-3)] font-semibold text-[var(--ink)]" : "text-[var(--muted)] hover:text-[var(--ink)]"}`}>
+              <button key={k} type="button" onClick={() => setTab(k)} aria-pressed={tab === k} className={`min-h-11 rounded px-3 py-2 text-[15px] ${tab === k ? "bg-[var(--surface-3)] font-semibold text-[var(--ink)]" : "text-[var(--muted)] hover:text-[var(--ink)]"}`}>
                 {label}
               </button>
             ))}
           </div>
           <div className="max-h-[560px] overflow-auto">
+            {tab === "clusters" && locateNote ? <div role="status" className="border-b px-4 py-2.5 text-[16px] font-semibold text-[var(--ink)]" style={{ borderColor: "var(--line)" }}>{locateNote}</div> : null}
             {tab === "clusters" ? (
               clusters.length === 0 && unlocated.length === 0 ? (
                 <div className="p-5 text-[15px] text-[var(--muted)]">目前沒有尚未成案的通報。</div>
@@ -495,16 +680,17 @@ export default function PlatformConsolePage() {
                   同一地點有 {policy?.required_unique_reporters ?? 2} 位以上民眾回報才會自動成案並進入「待審核」；還沒達到門檻的地點列在這裡，承辦可按「人工成案」。
                 </div>
                 {unlocated.length ? (
-                  <div className="border-b px-4 py-3" style={{ borderColor: "var(--line)", background: "#fffaeb" }}>
-                    <div className="text-[15px] font-semibold text-[#93370d]">沒有定位的通報（{unlocated.length}）</div>
-                    <div className="text-[14px] text-[#b54708]">民眾送出時沒有提供位置，系統無法歸到地點，也無法成案。請依描述或聯絡通報者確認位置。</div>
+                  <div className="border-b border-l-4 border-b-[var(--line)] border-l-[#f79009] bg-[var(--surface-2)] px-4 py-3">
+                    <div className="text-[15px] font-semibold text-[var(--ink)]">沒有定位的通報（{unlocated.length}）</div>
+                    <div className="text-[14px] text-[var(--ink-2)]">民眾送出時沒有提供位置，系統無法自動歸到地點。請依民眾填的地點、描述或聯絡方式確認後，按「補上位置」。</div>
                     <ul className="mt-2 space-y-1.5">
                       {unlocated.map((r) => (
                         <li key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[15px]">
                           <span className="font-mono text-[13px] text-[var(--muted)]">{fmtTime(r.created_at)}</span>
                           <span className="font-medium text-[var(--ink)]">{CATEGORY_LABEL[r.category] || r.category}</span>
-                          <span className="max-w-md truncate text-[var(--ink-2)]">{r.description || "（沒有描述）"}</span>
-                          <button type="button" className="text-[var(--focus)] hover:underline" onClick={() => { setFocusReport(r.id); setFocusFromLine(false); setTab("reports"); }}>
+                          <span className="max-w-md text-[var(--ink-2)]">{[r.address && `地點：${r.address}`, r.description].filter(Boolean).join("　") || "（沒有填地點和描述）"}</span>
+                          {can("review_cases") && <button type="button" className="af-btn af-btn-primary min-h-11" onClick={() => { setLocateNote(""); setLocating(r); }}>補上位置</button>}
+                          <button type="button" className="af-btn af-btn-secondary min-h-11" onClick={() => { setFocusReport(r.id); setFocusFromLine(false); setTab("reports"); }}>
                             查看這筆 →
                           </button>
                         </li>
@@ -526,7 +712,7 @@ export default function PlatformConsolePage() {
                   </thead>
                   <tbody>
                     {clusters.map((c) => (
-                      <tr key={c.cluster_id} className={`af-row-hover cursor-pointer ${selectedId === `cluster:${c.cluster_id}` ? "bg-[var(--surface-2)]" : ""}`} onClick={() => setSelectedId(`cluster:${c.cluster_id}`)}>
+                      <tr key={c.cluster_id} id={"cluster:" + c.cluster_id} className={`af-row-hover cursor-pointer ${selectedId === `cluster:${c.cluster_id}` ? "bg-[var(--surface-2)]" : ""}`} onClick={() => setSelectedId(`cluster:${c.cluster_id}`)}>
                         <td className="font-medium">{c.category_label || CATEGORY_LABEL[c.category]}</td>
                         <td>{c.town || "—"}</td>
                         <td className="tabular-nums">
@@ -571,9 +757,9 @@ export default function PlatformConsolePage() {
                 </thead>
                 <tbody>
                   {reports.map((r) => (
-                    <tr key={r.id} id={`report-${r.id}`} className="af-row-hover" style={r.id === focusReport ? { background: "#fffaeb", boxShadow: "inset 4px 0 0 #f79009" } : undefined}>
+                    <tr key={r.id} id={`report-${r.id}`} className="af-row-hover" style={r.id === focusReport ? { background: "var(--surface-3)", boxShadow: "inset 4px 0 0 #f79009" } : undefined}>
                       <td className="whitespace-nowrap font-mono text-[13px] text-[var(--muted)]">
-                        {r.id === focusReport ? <div className="mb-0.5 font-sans text-[13px] font-bold text-[#b54708]">{focusFromLine ? "LINE 通知的這筆" : "您要查看的這筆"}</div> : null}
+                        {r.id === focusReport ? <div className="mb-0.5 font-sans text-[13px] font-bold text-[var(--ink)]">{focusFromLine ? "LINE 通知的這筆" : "您要查看的這筆"}</div> : null}
                         {fmtTime(r.created_at)}</td>
                       <td>
                         <div className="font-medium">{CATEGORY_LABEL[r.category] || r.category}</div>
@@ -595,7 +781,7 @@ export default function PlatformConsolePage() {
                       </td>
                       <td className="text-[15px]">
                         {r.case_id ? (
-                          <Link href={consoleHref(id, r.case_id)} className="text-[var(--focus)] hover:underline">
+                          <Link href={caseHref(r.case_id)} className="text-[var(--focus)] hover:underline">
                             已成案
                           </Link>
                         ) : r.status === "rejected" ? (

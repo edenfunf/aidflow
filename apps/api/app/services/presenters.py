@@ -10,6 +10,7 @@ from app.domain.categories import category_label
 from app.services import privacy_service
 
 _EVENT_LABELS = {
+    "merged": "案件併案",
     "report.received": "民眾回報",
     "threshold_reached": "達到多人回報門檻",
     "case.created": "成案",
@@ -30,11 +31,12 @@ def event_label(ev: CaseEvent) -> str:
     return _EVENT_LABELS.get(ev.event_type, ev.event_type)
 
 
-def case_item(case: IncidentCase) -> dict:
-    return {
+def case_item(case: IncidentCase, *, precise: bool = True) -> dict:
+    item = {
         "id": case.id,
         "platform_id": case.platform_id,
         "cluster_id": case.cluster_id,
+        "merged_into_id": case.merged_into_id,
         "case_number": case.case_number,
         "title": case.title,
         "category": case.category,
@@ -68,6 +70,9 @@ def case_item(case: IncidentCase) -> dict:
         "updated_at": case.updated_at,
         "next_statuses": next_statuses(case.status),
     }
+    if not precise:
+        item.update(public_case(case))
+    return item
 
 
 def public_case(case: IncidentCase) -> dict:
@@ -75,7 +80,7 @@ def public_case(case: IncidentCase) -> dict:
     return {
         "id": case.id,
         "case_number": case.case_number,
-        "title": privacy_service.redact_text(case.title),
+        "title": privacy_service.public_text(case.title),
         "category": case.category,
         "category_label": category_label(case.category),
         "severity": case.severity,
@@ -87,13 +92,13 @@ def public_case(case: IncidentCase) -> dict:
         "lat": lat,
         "lon": lon,
         "town": privacy_service.public_town(case.town),
-        "location_label": privacy_service.redact_text(case.location_label),
+        "location_label": privacy_service.public_address(case.location_label),
         "report_count": case.report_count,
         "unique_reporter_count": case.unique_reporter_count,
-        "assigned_unit": case.assigned_unit,
+        "assigned_unit": privacy_service.public_text(case.assigned_unit),
         # the EMIC status text is public progress; the EMIC case number is not
-        "emic_status": case.emic_status,
-        "public_summary": privacy_service.redact_text(case.public_summary),
+        "emic_status": privacy_service.public_text(case.emic_status),
+        "public_summary": privacy_service.public_text(case.public_summary),
         "created_at": case.created_at,
         "updated_at": case.updated_at,
         "reviewed_at": case.reviewed_at,
@@ -101,7 +106,7 @@ def public_case(case: IncidentCase) -> dict:
     }
 
 
-def event_item(ev: CaseEvent) -> dict:
+def event_item(ev: CaseEvent, *, include_pii: bool = False) -> dict:
     internal = (ev.payload or {}).get("internal_note")
     return {
         "id": ev.id,
@@ -110,9 +115,12 @@ def event_item(ev: CaseEvent) -> dict:
         "from_status": ev.from_status,
         "to_status": ev.to_status,
         "to_status_label": public_label(ev.to_status) if ev.to_status else None,
+        "helper_name": ev.helper_name if include_pii else None,
+        "helper_contact": ev.helper_contact if include_pii else None,
+        "evidence_ids": (ev.payload or {}).get("evidence_ids", []) if include_pii else [],
         "actor_role": ev.actor_role,
         "actor_name": ev.actor_name,
-        "note": internal or ev.note,
+        "note": (internal or ev.note) if include_pii else privacy_service.public_text(internal or ev.note),
         "public": ev.public,
         "created_at": ev.created_at,
     }
@@ -122,7 +130,7 @@ def public_timeline_item(ev: CaseEvent) -> dict:
     return {
         "event_type": ev.event_type,
         "label": event_label(ev),
-        "note": privacy_service.redact_text(ev.note),
+        "note": privacy_service.public_text(ev.note),
         "to_status": ev.to_status,
         "at": ev.created_at,
     }
@@ -167,17 +175,18 @@ def report_internal(report: Report, *, include_pii: bool) -> dict:
     details, the address masked to road level, and the free-text description
     with phone numbers / e-mails / IDs / house numbers redacted — whatever a
     reporter typed into it is personal data like the contact fields."""
+    lat, lon = (report.lat, report.lon) if include_pii else privacy_service.public_coords(report.lat, report.lon)
     return {
         "id": report.id,
         "platform_id": report.platform_id,
         "category": report.category,
-        "description": report.description if include_pii else privacy_service.redact_text(report.description),
+        "description": report.description if include_pii else privacy_service.public_text(report.description),
         "severity": report.severity,
         "triage_severity": report.triage_severity,
-        "lat": report.lat,
-        "lon": report.lon,
-        "town": report.town,
-        "address": report.address if include_pii else privacy_service.mask_address(report.address),
+        "lat": lat,
+        "lon": lon,
+        "town": report.town if include_pii else privacy_service.public_town(report.town),
+        "address": report.address if include_pii else privacy_service.public_address(report.address),
         "reporter_role": report.reporter_role,
         "reporter_name": report.reporter_name if include_pii else None,
         "reporter_contact": report.reporter_contact if include_pii else None,

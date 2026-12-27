@@ -1,17 +1,23 @@
 # Every direct dependency is pinned to an exact version: what is listed here
-# is what the image installs. Bump through a pull request (Dependabot watches
-# this file), rebuild, and run the full test suite.
+# is what the image installs. The image itself installs requirements.lock: these
+# versions plus every indirect dependency, each with its hash. After a change
+# here, regenerate it (the test suite fails while the two disagree), from apps/api:
+#   uv pip compile requirements.txt -o requirements.lock --generate-hashes \
+#     --python-version 3.11 --python-platform x86_64-manylinux_2_28 --no-header
+# then rebuild and run the full test suite. Dependabot watches this file.
 #
 # fastapi, starlette and python-multipart move together: fastapi 0.165 needs
 # starlette >= 1.6, and starlette >= 1.3.1 with python-multipart >= 0.0.31 is
 # what enforces the form-field limits on urlencoded and multipart bodies.
+# starlette >= 1.11.2 and python-multipart >= 0.0.36 also stop an anonymous
+# upload or URL from blocking the server (charset, boundary, route matching).
 # All of them (and pillow 13, pydantic-settings 2.16) need Python >= 3.11.
 fastapi==0.165.0
-starlette==1.10.0
+starlette==1.11.2
 uvicorn[standard]==0.38.0
-pydantic==2.12.4
+pydantic==2.14.4
 pydantic-settings==2.16.3
-sqlalchemy==2.0.44
+sqlalchemy==2.0.59
 alembic==1.17.1
 # the binary wheel bundles its own libpq and OpenSSL; keep it current
 psycopg[binary]==3.3.9
@@ -21,7 +27,7 @@ pyshp==3.1.10
 # crop/downscale the CWA radar composite; re-encode uploads to strip EXIF/GPS
 pillow==13.0.0
 # multipart form parsing for photo uploads
-python-multipart==0.0.34
+python-multipart==0.0.37
 # CAP alert feeds are parsed with the hardened XML parser (entity expansion)
 defusedxml==0.7.1
 # staff accounts: Argon2id password hashing and signed login tokens

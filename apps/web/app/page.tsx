@@ -1,178 +1,143 @@
 "use client";
 
-// Front door. Citizens pick the disaster they want to report or follow; staff
-// sign in to the 政府管理後台. The map behind is Taiwan's terrain — no disaster
-// is implied at this level.
-
-import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
-import CountUp from "@/components/CountUp";
-import { BrandLockup } from "@/components/Brand";
-import { EmptyState, Skeleton } from "@/components/ui";
+import { useEffect, useRef, useState } from "react";
+import { Emergency, Icon, ServiceHeader } from "@/components/portal/Civic";
+import Lakeside from "@/components/portal/Lakeside";
 import { api, getToken } from "@/lib/api";
-import { HAZARD_LABEL } from "@/lib/labels";
-import { fmtAgo } from "@/lib/format";
-import type { PublicPlatform, Situation } from "@/lib/types";
 import { portalHref } from "@/lib/safeUrl";
+import { StatusPill, Skeleton } from "@/components/ui";
+import { CategoryBadge } from "@/lib/categoryIcons";
+import { fmtAgo } from "@/lib/format";
+import type { PublicCase, PublicPlatform, Situation } from "@/lib/types";
 
-const TerrainMap = dynamic(() => import("@/components/TerrainMap"), { ssr: false, loading: () => <Skeleton className="h-full w-full !rounded-none" /> });
+const actions = {
+  report: { title: "我要通報災情", icon: "report" },
+  cases: { title: "看全部災情", icon: "list" },
+  map: { title: "看災情地圖", icon: "map" },
+} as const;
+type Action = keyof typeof actions;
 
-const TAIWAN_CENTER: [number, number] = [23.7, 120.95];
-const HERO_CARD_WIDTH = 560; // keep in sync with the hero card's max-width
+function destination(p: PublicPlatform, action: Action) {
+  return action === "map" ? portalHref(p.slug) : portalHref(p.slug, action);
+}
 
-// The hero card covers the left of the viewport on desktop. Rather than guess a
-// longitude offset (which drifts with window size), hand the map the card's
-// width as camera padding: it keeps Taiwan centred in the clear space to the
-// right at any width. Phones show the card below the fold, so no padding.
-function heroView(width: number): { zoom: number; padLeft: number } {
-  if (width < 900) return { zoom: 6.1, padLeft: 0 };
-  const cardRight = Math.max(0, (width - 1200) / 2) + HERO_CARD_WIDTH;
-  return { zoom: width >= 1280 ? 7.1 : 6.9, padLeft: Math.min(cardRight, width * 0.5) };
+/** What is happening now: the counts and the latest cases of the one open event. */
+function CurrentCases({ platform }: { platform: PublicPlatform }) {
+  const slug = platform.slug;
+  const [data, setData] = useState<{ situation: Situation; cases: PublicCase[] } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let live = true;
+    setFailed(false);
+    Promise.all([api.situation(slug), api.publicCases(slug, { phase: "open", sort: "updated_desc", limit: 6 })])
+      .then(([situation, r]) => { if (live) setData({ situation, cases: r.items }); })
+      .catch(() => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, [slug, retry]);
+  if (failed) return <div role="alert" className="c-now-note">暫時無法載入目前災情。<button type="button" className="c-link" onClick={() => setRetry((n) => n + 1)}>再試一次</button></div>;
+  if (!data) return <div role="status" aria-label="正在載入目前災情"><Skeleton className="h-64" /></div>;
+  const s = data.situation;
+  return <>
+    <p className="c-now-counts"><span>未結案 <b>{s.cases_open}</b> 件</span><span>審核中 <b>{s.cases_pending}</b></span><span>處理中 <b>{s.cases_active}</b></span><span>民眾協助 <b>{s.cases_community}</b></span></p>
+    {data.cases.length === 0 ? <p className="c-now-note">目前沒有未結案的災情。</p>
+      : <ul className="c-now-list">{data.cases.map((c) => <li key={c.id}>
+        <Link href={portalHref(slug, "cases", c.id)} className="c-now-case">
+          <CategoryBadge category={c.category} size={42} />
+          <span><strong>{c.title}</strong><small>{c.location_label || c.town}</small>
+            <span className="c-now-meta"><StatusPill status={c.status} phase={c.phase} />{fmtAgo(c.updated_at)}更新</span></span>
+        </Link>
+      </li>)}</ul>}
+  </>;
 }
 
 export default function HomePage() {
   const [items, setItems] = useState<PublicPlatform[] | null>(null);
-  const [situations, setSituations] = useState<Record<string, Situation>>({});
-  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [reload, setReload] = useState(0);
   const [signedIn, setSignedIn] = useState(false);
-  const [hero, setHero] = useState<{ zoom: number; padLeft: number } | null>(null);
-
+  const [action, setAction] = useState<Action>("report");
+  const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
+    let live = true;
     setSignedIn(Boolean(getToken()));
-    const applyHero = () => setHero(heroView(window.innerWidth));
-    applyHero();
-    window.addEventListener("resize", applyHero);
-    api
-      .publicPlatforms()
-      .then((r) => {
-        setItems(r.items);
-        r.items.slice(0, 12).forEach((p) =>
-          api
-            .situation(p.slug)
-            .then((s) => setSituations((x) => ({ ...x, [p.slug]: s })))
-            .catch(() => undefined)
-        );
-      })
-      .catch((e) => setError((e as Error).message));
-    return () => window.removeEventListener("resize", applyHero);
-  }, []);
+    api.publicPlatforms().then((r) => { if (live) setItems(r.items); })
+      .catch(() => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, [reload]);
 
-  const heroVisible = useMemo(() => ({}), []);
-  const noLayers = useMemo<string[]>(() => [], []);
-  const featured = items?.[0];
+  const isExample = (p: PublicPlatform) => /示範|演練/.test(p.name) || p.slug.endsWith("-demo");
+  const byRealFirst = items ? [...items].sort((a, b) => Number(isExample(a)) - Number(isExample(b))) : [];
+  const county = items?.[0]?.county;
+  const countyName = county && items?.every((p) => p.county === county) ? county : "";
+  const single = items?.length === 1 ? items[0] : null;
+  function entry(key: Action) {
+    const a = actions[key];
+    const primary = key === "report";
+    const style = primary ? "c-action c-primary c-start" : "c-action";
+    const label = <>
+      <span className="c-start-icon"><Icon name={a.icon} size={primary ? 38 : 24} /></span>
+      <strong>{a.title}</strong>
+      {primary && <Icon name="right" size={34}/>}
+    </>;
+    return single ? <Link href={destination(single, key)} className={style}>{label}</Link>
+      : <button type="button" className={style} aria-haspopup="dialog" onClick={() => {
+          setAction(key);
+          dialog.current?.showModal();
+        }}>{label}</button>;
+  }
 
-  return (
-    <div className="min-h-screen" style={{ background: "var(--bg)" }}>
-      <header className="border-b sm:hidden" style={{ background: "var(--surface)", borderColor: "var(--line)" }}>
-        <div className="flex items-center justify-between gap-2 px-3 py-2.5">
-          <BrandLockup subtitle="災情通報與處理平台" size={30} />
-          <Link href={signedIn ? "/console" : "/login"} className="-my-2 inline-block py-2 pl-2 text-[14px] text-[var(--focus)] hover:underline">
-            {signedIn ? "後台" : "政府人員登入"}
-          </Link>
-        </div>
-      </header>
-
-      <section className="relative bg-[var(--surface)] sm:h-[min(62vh,620px)] sm:bg-[#dfe6ee]">
-        {/* the decorative national map is desktop-only: on a phone it crops the
-            island and pushes the report button below the fold, and the real
-            interactive map is one tap away */}
-        <div className="hidden sm:absolute sm:inset-0 sm:block">
-          {hero ? <TerrainMap center={TAIWAN_CENTER} zoom={hero.zoom} padLeft={hero.padLeft} features={[]} visible={heroVisible} enabledLayers={noLayers} threeD orbit minimal className="absolute inset-0" /> : null}
-        </div>
-        <div className="af-topfade pointer-events-none absolute inset-x-0 top-0 hidden h-28 sm:block" />
-        <header className="absolute inset-x-0 top-0 z-20 hidden sm:block">
-          <div className="mx-auto flex max-w-[1200px] items-center justify-between px-4 py-4">
-            <BrandLockup subtitle="災情通報與處理平台" size={34} />
-            <Link href={signedIn ? "/console" : "/login"} className="af-btn af-btn-secondary">
-              {signedIn ? "進入政府管理後台" : "政府人員登入"}
-            </Link>
-          </div>
-        </header>
-        <div className="px-4 py-5 sm:pointer-events-none sm:absolute sm:inset-0 sm:flex sm:items-center sm:px-8 sm:py-0">
-          <div className="af-hero-card-sm w-full max-w-[560px] sm:pointer-events-auto sm:mx-0 sm:ml-[max(0px,calc((100vw-1200px)/2))] sm:p-6">
-            <h1 className="text-[30px] font-bold leading-tight text-[var(--ink)] sm:text-[36px]">看到災情，馬上通報</h1>
-            <p className="mt-2 text-[17px] leading-relaxed text-[var(--ink-2)] sm:text-[18px]">免登入、免註冊。通報會送到縣府承辦人員的後台審核，您可以在災情地圖上追蹤處理進度。</p>
-            <p className="mt-3 rounded-md border px-3 py-2 text-[16px] font-medium" style={{ borderColor: "#fecdca", background: "#fef3f2", color: "#b42318" }}>
-              危及生命請先撥打 <a href="tel:119" className="-my-1 inline-block px-1 py-1 font-bold underline">119</a>
-            </p>
-            {featured ? (
-              <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-                <Link href={portalHref(featured.slug, "report")} className="af-btn af-btn-lg flex-1 !py-4 !text-[20px] font-bold text-white" style={{ background: "#d92d20" }}>
-                  我要通報災情
-                </Link>
-                <Link href={portalHref(featured.slug)} className="af-btn af-btn-secondary af-btn-lg flex-1 !py-4 !text-[18px]">
-                  查看災情地圖
-                </Link>
-              </div>
-            ) : null}
-            {featured && (items?.length ?? 0) > 1 ? <p className="mt-2 text-[14px] text-[var(--muted)]">目前開放多個災害事件，請於下方選擇。</p> : null}
-          </div>
+  return <div className="citizen c-home">
+    <ServiceHeader title={countyName + "災情通報服務"}><Emergency /></ServiceHeader>
+    <main className="c-wrap">
+      <section className="c-hero">
+        <Lakeside />
+        <div className="c-intro">
+          <h1>發現災情了嗎？</h1>
+          <p>不用登入，跟著畫面一步步通報。</p>
+          {failed ? <div role="alert">暫時連不上通報服務。<button type="button" className="c-action" onClick={() => { setFailed(false); setReload((v) => v + 1); }}>再試一次</button></div>
+            : !items ? <p role="status">正在查詢開放通報的事件…</p>
+            : items.length === 0 ? <p role="status">目前沒有開放通報的事件。</p>
+            : entry("report")}
+          {single && <p className="c-event-name">{single.name}</p>}
         </div>
       </section>
-
-      <main className="af-page mx-auto max-w-[1200px] px-4 pb-8 pt-5 sm:py-8">
-        <h2 className="af-h1">目前開放通報的災害事件</h2>
-        {error ? <div className="mt-3 text-[16px] text-[var(--sev-high)]">{error}</div> : null}
-        {items === null ? (
-          <div className="mt-4 grid gap-3 lg:grid-cols-2">
-            <Skeleton className="h-44" />
-            <Skeleton className="h-44" />
-          </div>
-        ) : items.length === 0 ? (
-          <div className="mt-4">
-            <EmptyState title="目前沒有開放通報的災害事件" detail="災害發生時，縣府會在此開放通報。" />
-          </div>
-        ) : (
-          <ul className="mt-4 grid gap-3 lg:grid-cols-2">
-            {items.map((p) => {
-              const s = situations[p.slug];
-              return (
-                <li key={p.id} className="af-panel flex flex-col p-5">
-                  <div className="text-[15px] text-[var(--muted)]">
-                    {p.county || "—"} · {p.hazard_labels?.length ? p.hazard_labels.join("、") : p.hazards.map((h) => HAZARD_LABEL[h] || h).join("、")}
-                    {s?.last_report_at ? ` · 最近通報 ${fmtAgo(s.last_report_at)}` : ""}
-                  </div>
-                  <h3 className="mt-1 text-[22px] font-bold text-[var(--ink)]">{p.name}</h3>
-                  <div className="mt-3 flex gap-6">
-                    {[
-                      ["目前災情", s?.cases_open, "var(--ink)"],
-                      ["處理中", s?.cases_active, "var(--st-active)"],
-                      ["民眾可協助", s?.cases_community, "var(--st-community)"],
-                    ].map(([label, value, color]) => (
-                      <div key={String(label)}>
-                        <div className="text-[26px] font-semibold leading-none tabular-nums" style={{ color: String(color) }}>
-                          {value === undefined ? "–" : <CountUp value={Number(value)} />}
-                        </div>
-                        <div className="mt-1 text-[14px] text-[var(--muted)]">{label}</div>
-                      </div>
-                    ))}
-                  </div>
-                  <div className={`mt-4 grid gap-2 sm:grid-cols-2 ${items.length === 1 ? "hidden sm:grid" : ""}`}>
-                    <Link href={portalHref(p.slug, "report")} className="af-btn af-btn-lg font-bold text-white" style={{ background: "#d92d20" }}>
-                      我要通報
-                    </Link>
-                    <Link href={portalHref(p.slug)} className="af-btn af-btn-secondary af-btn-lg">
-                      災情地圖與處理進度
-                    </Link>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </main>
-
-      <footer className="border-t" style={{ background: "var(--surface)", borderColor: "var(--line)" }}>
-        <div className="mx-auto flex max-w-[1200px] flex-wrap items-center gap-x-5 gap-y-2 px-4 py-5 text-[14px] text-[var(--muted)]">
-          <span>消防救護 <a href="tel:119" className="-my-2.5 inline-block px-1.5 py-2.5 font-semibold text-[var(--ink-2)]">119</a></span>
-          <span>警察 <a href="tel:110" className="-my-2.5 inline-block px-1.5 py-2.5 font-semibold text-[var(--ink-2)]">110</a></span>
-          <span className="ml-auto">本站資訊以各主管機關正式公告為準。公開內容已去識別化。</span>
-          <Link href="/login" className="-my-2 inline-block py-2 text-[var(--focus)] hover:underline">
-            政府人員登入
-          </Link>
+      {!!items?.length && <section className="c-now" aria-labelledby="now-title">
+        <div className="c-now-head">
+          <h2 id="now-title">{single ? "目前災情" : "目前的災害事件"}</h2>
+          <nav aria-label="查詢災情">{entry("cases")}{entry("map")}</nav>
         </div>
-      </footer>
-    </div>
-  );
+        {single ? <CurrentCases platform={single} />
+          : <ul className="c-now-list">{byRealFirst.map((p) => <li key={p.id}>
+            <Link href={destination(p, "cases")} className="c-now-case">
+              <span>{isExample(p) && <small className="c-example">示範或演練用</small>}<strong>{p.name}</strong><small>{[p.county, p.hazard_labels.join("、")].filter(Boolean).join(" · ")}</small></span>
+            </Link>
+          </li>)}</ul>}
+      </section>}
+      <details className="c-guide">
+        <summary><Icon name="help" />第一次使用，怎麼通報？<Icon name="down" /></summary>
+        <ol>
+          <li>按「我要通報災情」。如果有多個事件，先選符合的地區與事件。</li>
+          <li>選發生的事，再填附近地標，或用手機定位。</li>
+          <li>有照片可以加上，沒有就直接到下一步。</li>
+          <li>看過內容後按「確認送出」。看到「通報已送出」就完成了。</li>
+        </ol>
+      </details>
+    </main>
+    <footer className="c-wrap c-bottom"><span>AidFlow 災情通報服務</span>
+      <Link href={signedIn ? "/console" : "/login"}>{signedIn ? "進入政府管理後台" : "政府人員登入"}</Link>
+    </footer>
+    <dialog className="c-dialog" ref={dialog} aria-labelledby="pick-event">
+      <h2 id="pick-event">{action === "report" ? "要通報哪個事件？" : "要查看哪個事件？"}</h2>
+      <p>請選擇符合災情地點的事件。</p>
+      <ul>{byRealFirst.map(p => <li key={p.id}>
+        <Link href={destination(p, action)} className="c-event">
+          <span>{isExample(p) && <small className="c-example">示範或演練用</small>}<strong>{p.name}</strong><small>{[p.county, p.towns.join("、")].filter(Boolean).join(" · ") || p.hazard_labels.join("、")}</small></span>
+          <Icon name="next"/>
+        </Link>
+      </li>)}</ul>
+      <button type="button" className="c-action c-wide" onClick={() => dialog.current?.close()}>取消</button>
+    </dialog>
+  </div>;
 }

@@ -18,6 +18,7 @@ class CaseItem(BaseModel):
 
     id: uuid.UUID
     platform_id: uuid.UUID
+    merged_into_id: uuid.UUID | None = None
     cluster_id: uuid.UUID | None = None
     case_number: str
     title: str
@@ -73,6 +74,9 @@ class CaseEventItem(BaseModel):
     from_status: str | None = None
     to_status: str | None = None
     to_status_label: str | None = None
+    helper_name: str | None = None
+    helper_contact: str | None = None
+    evidence_ids: list[uuid.UUID] = Field(default_factory=list)
     actor_role: str
     actor_name: str | None = None
     note: str | None = None
@@ -88,6 +92,12 @@ class NearbyCase(BaseModel):
     severity: str
     status: str
     distance_m: float
+    minutes_apart: int
+    similar: bool
+
+
+class MergeRequest(RequestModel):
+    target_id: uuid.UUID
 
 
 class EmicInfo(BaseModel):

@@ -33,15 +33,28 @@ export function defaultVisibility(layers: string[], surface: "public" | "console
   return v;
 }
 
-export function useVisibleLayers(layers: string[], surface: "public" | "console" = "public") {
+export function useVisibleLayers(layers: string[], surface: "public" | "console" = "public", platformId?: string) {
   const [visible, setVisible] = useState<Record<string, boolean>>({});
-  const initialised = useRef(false);
+  const key = platformId ? "aidflow:layers:" + platformId : "";
+  const [loaded, setLoaded] = useState<string | null>(null);
   useEffect(() => {
-    if (!initialised.current && layers.length) {
-      setVisible(defaultVisibility(layers, surface));
-      initialised.current = true;
+    if (loaded === key || !layers.length) return;
+    const initial = defaultVisibility(layers, surface);
+    if (key) {
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(key) || "{}");
+        for (const layer of layers) {
+          if (typeof saved?.[layer] === "boolean") initial[layer] = saved[layer];
+        }
+      } catch { /* storage disabled or unavailable */ }
     }
-  }, [layers, surface]);
+    setVisible(initial);
+    setLoaded(key);
+  }, [key, loaded, layers, surface]);
+  useEffect(() => {
+    if (!key || loaded !== key) return;
+    try { sessionStorage.setItem(key, JSON.stringify(visible)); } catch { /* optional */ }
+  }, [key, loaded, visible]);
   const toggle = useCallback((key: string) => setVisible((v) => ({ ...v, [key]: !(v[key] ?? true) })), []);
   return { visible, toggle, setVisible };
 }
@@ -78,7 +91,7 @@ export function featureSignature(fc: MapFeatureCollection | null | undefined): s
   const parts: string[] = [String(fc.features.length)];
   for (const f of fc.features) {
     const p = f.properties as Record<string, unknown>;
-    parts.push(`${f.id}:${p.updated_at ?? p.created_at ?? ""}:${p.status ?? ""}:${p.report_count ?? ""}`);
+    parts.push(`${f.geometry.coordinates}:${p.category}:${p.category_label}:${f.id}:${p.updated_at ?? p.created_at ?? ""}:${p.status ?? ""}:${p.report_count ?? ""}`);
   }
   return parts.join("|");
 }

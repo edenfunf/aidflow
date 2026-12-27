@@ -20,7 +20,8 @@
   → LINE BOT 推播縣府群組
   → 待審核（依嚴重程度排序；也可人工成案）
        ├─ 上報 EMIC   → 於 EMIC 建案並填入 EMIC 案號（填了才算已上報）→ 處理狀態／處理單位 → 處理中 → 結案
-       ├─ 民間可處理 → 民眾「我來協助處理」上傳處理後照片 → 承辦確認 → 結案（退回可重開）
+       ├─ 民間可處理 → 協助者填寫姓名、電話並上傳處理前後照片 → 承辦確認 → 結案或退回補件
+       ├─ 重複案件 → 併入鄰近主案，沿用主案進度並通知訂閱者
        └─ 不成案
   → 結案的災情自公開地圖撤除
   （審核後的案件，含已結案與不成案，可填寫原因「退回審核」重新選擇處理方式）
@@ -34,7 +35,7 @@
 |---|---|
 | `/` | 首頁：開放通報的災害事件、我要通報、政府人員登入 |
 | `/p/{slug}` | 民眾端災情地圖：處理進度、可選資料圖層、醒目的「我要通報」 |
-| `/p/{slug}/report` | 通報表單：類別、GPS／地圖選點、照片、描述、選填聯絡資料與進度通知 |
+| `/p/{slug}/report` | 通報表單：類別、GPS／拖曳選點、確認鄰近同案、照片、描述、選填聯絡資料與進度通知 |
 | `/p/{slug}/cases`、`/cases/{id}` | 全部災情與處理進度；民間可處理案件有「我來協助處理」 |
 | `/embed/{slug}` | 精簡嵌入地圖，僅允許 `EMBED_ALLOWED_ORIGINS` 內的網站以 iframe 嵌入 |
 | `/p/{slug}/wall` | 應變中心戰情牆（自動輪播） |
@@ -88,17 +89,17 @@ API 啟動時自動執行 Alembic migration；資料庫沒有任何帳號時，�
 
 1. 系統管理者到 `/console/new` 輸入「115 年 0903 豪雨」，確認災害類型（依名稱自動建議）與鄉鎮，建立平台。
 2. 平台後台點「設定 LINE 群組通知」，依三步驟把 LINE 機器人加入群組並輸入「綁定 代碼」（代碼 30 分鐘內有效）。
-3. 民眾在 `/p/{slug}/report` 送出「道路坍方」（已設定 SMTP 時可勾選接收進度）；另一台裝置（本機啟動時改用另一個瀏覽器或無痕視窗）在附近送出同類通報 → 自動成案，LINE 群組收到「待審核」。
+3. 民眾在 `/p/{slug}/report` 送出「道路坍方」（已設定寄信方式時可勾選接收進度）；另一台裝置（本機啟動時改用另一個瀏覽器或無痕視窗）在附近送出同類通報 → 自動成案，LINE 群組收到「待審核」。
 4. 承辦人員在「待審核」（依嚴重度排序）開啟案件 →「上報 EMIC」→ 在 EMIC 建案後回填案號、處理狀態與處理單位 →「處理完成・結案」。
-5. 另一件倒木案 →「民間可處理」→ 民眾在案件頁「我來協助處理」上傳處理後照片 → 承辦「確認通過・結案」，災情自地圖撤除。
-6. 訂閱進度的民眾在每次狀態變更時收到 Email（未設定 SMTP 時，通報表單不提供訂閱）。
+5. 另一件路樹倒塌案 →「民間可處理」→ 民眾在案件頁「我來協助處理」填姓名與電話、上傳處理前後照片 → 承辦「確認通過・結案」，災情自地圖撤除。
+6. 訂閱進度的民眾在每次狀態變更時收到 Email（未設定寄信方式時，通報表單不提供訂閱）。
 
 ### 通知與介接
 
 | 管道 | 用途 | 設定 | 未設定時 |
 |---|---|---|---|
 | LINE Messaging API | 新通報／待審核／民眾回報已處理 → 縣府 LINE 群組與個人接收者 | `LINE_CHANNEL_ACCESS_TOKEN`、`LINE_CHANNEL_SECRET`（webhook `/v1/line/webhook`） | 不送出，記錄為「略過」（未綁定）或「模擬」 |
-| Email（SMTP） | 案件進度通知訂閱的民眾，附取消連結 | `SMTP_*` | 通報表單不提供 Email 與訂閱；已訂閱者記錄為「模擬」 |
+| Email（Resend 或 SMTP） | 案件進度通知訂閱的民眾，附取消連結 | `RESEND_API_KEY` 或 `SMTP_*` | 通報表單不提供 Email 與訂閱；已訂閱者記錄為「模擬」 |
 | EMIC | 上報案件 | `EMIC_SUBMIT_URL`、`EMIC_API_TOKEN`；欄位對照見 `app/domain/emic.py`（暫定） | 人工登錄模式：承辦回填 EMIC 案號與狀態 |
 
 所有通知寫入 `notification_logs`（收件者遮罩），後台「LINE 通知」分頁可查。
@@ -129,17 +130,19 @@ API 啟動時自動執行 Alembic migration；資料庫沒有任何帳號時，�
 | GET/POST/PATCH | `/v1/platforms/{id}`、`/status`、`/overview`、`/map`、`/reports`（`?unlocated=true` 只列沒有定位的通報）、`/clusters`、`/layers`、`/audit`、`/notifications` | 平台後台 |
 | DELETE | `/v1/platforms/{id}` | 永久刪除平台（須先下架；內建示範平台不可刪；權限 `manage_platforms`） |
 | GET/PUT/DELETE/POST | `/v1/platforms/{id}/line`、`/line/code`、`/line/test`；DELETE `/line/users/{key}` | LINE 群組綁定、測試訊息、移除個人接收者 |
-| GET | `/v1/platforms/{id}/cases?phase=open\|pending\|active\|community\|done`、`/v1/cases/{id}` | 審核／案件佇列（`open`＝全部未結案）、案件詳情 |
+| GET | `/v1/platforms/{id}/cases?phase=all\|open\|pending\|active\|community\|done`、`/v1/cases/{id}` | 審核／案件佇列（`all` 含已結案，排除不成案與併案來源）、案件詳情 |
+| POST | `/v1/cases/{id}/merge` | 待審核案件併入同平台的鄰近主案，本文傳入 `target_id` |
 | POST | `/v1/cases/{id}/review` | 審核點：`emic`（人工登錄模式須附 `emic_case_no`）／`community`／`dismiss` |
 | POST | `/v1/cases/{id}/reopen` | 退回審核：必填 `reason`（內部紀錄）；已結案、不成案也可退回 |
 | POST | `/v1/cases/{id}/emic` | 登錄 EMIC 案號、處理狀態、處理單位，可改處理中／結案 |
 | POST | `/v1/cases/{id}/community/confirm` | 確認民眾處理完成（通過結案／退回） |
 | POST | `/v1/cases/{id}/transition`、`/updates`、`/photos` | 狀態轉換、處理紀錄、照片 |
-| POST | `/v1/platforms/{id}/clusters/{cid}/promote`、`/v1/reports/{id}/reject` | 人工成案、排除通報（原因以 JSON 本文 `note` 傳送） |
+| POST | `/v1/platforms/{id}/clusters/{cid}/promote`、`/v1/reports/{id}/locate`、`/v1/reports/{id}/reject` | 人工成案、替沒有定位的通報補位置（本文 `lat`、`lon`）、排除通報（原因以 JSON 本文 `note` 傳送） |
 | GET/DELETE | `/v1/photos/{id}/file`、`/v1/photos/{id}` | 以登入身分讀取照片（含已不公開者）、永久移除照片 |
 | GET | `/v1/public/platforms/{slug}`、`/situation`、`/map`、`/cases`、`/cases/{id}`、`/reports`、`/layers/{layer}` | 公開端（去識別化；結案案件不在地圖上） |
+| POST | `/v1/public/platforms/{slug}/nearby` | 以概略位置及類別查詢鄰近災情，通報可附 `confirmed_cluster_id` |
 | POST | `/v1/public/platforms/{slug}/reports`、`/v1/public/reports/{id}/photos` | 民眾通報與照片（每 IP 頻率限制；照片須附通報回應中的 `X-Upload-Token`） |
-| POST | `/v1/public/platforms/{slug}/cases/{id}/community-report` | 民眾回報已協助處理（處理後照片） |
+| POST | `/v1/public/platforms/{slug}/cases/{id}/community-report` | 民眾回報已協助處理，必填 `helper_name`、`helper_contact`、處理前照片 `before` 與處理後照片 `files` |
 | POST | `/v1/public/unsubscribe` | 取消進度通知 |
 | POST | `/v1/line/webhook` | LINE webhook（簽章驗證，群組與個人綁定） |
 
@@ -189,6 +192,10 @@ cd apps/web && npm ci && npm test && npx tsc --noEmit && npm run build   # npm t
 ## 資料倫理與限制
 
 見 [SECURITY_AND_LIMITATIONS.md](./SECURITY_AND_LIMITATIONS.md)。本系統為政府災害應變的輔助工具，公開資訊以各主管機關正式公告為準。
+
+## 公開前檢查
+
+請閱讀 [公開部署與原始碼檢查](docs/RELEASE.md)。公開服務與發布程式碼各自有獨立的驗收步驟。
 
 ## 授權
 

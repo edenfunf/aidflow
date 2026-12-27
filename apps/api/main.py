@@ -160,7 +160,7 @@ def _custom_openapi() -> dict:
     schema.setdefault("components", {}).setdefault("schemas", {})["ErrorResponse"] = {
         "title": "ErrorResponse",
         "type": "object",
-        "properties": {"detail": {"title": "Detail", "type": "string", "description": "錯誤說明（使用者可讀）"}},
+        "properties": {"detail": {"title": "Detail", "oneOf": [{"type": "string"}, {"type": "object"}]}},
         "required": ["detail"],
     }
     # the 422 body carries no ``input`` (see validation_error_response)
@@ -171,7 +171,8 @@ def _custom_openapi() -> dict:
     common_errors = {
         "401": {"description": "未登入或權杖失效", **error_ref},
         "403": {"description": "角色沒有此操作權限", **error_ref},
-        "429": {"description": "請求過於頻繁（頻率限制）", **error_ref},
+        "429": {"description": "請求過於頻繁（頻率限制）", **error_ref,
+                "headers": {"Retry-After": {"description": "建議等待秒數", "schema": {"type": "integer"}}}},
         "500": {"description": "伺服器內部錯誤", **error_ref},
     }
     public_errors = {k: v for k, v in common_errors.items() if k in ("429", "500")}
@@ -181,6 +182,32 @@ def _custom_openapi() -> dict:
             if method not in ("get", "post", "put", "patch", "delete"):
                 continue
             responses = op.setdefault("responses", {})
+            if is_public:
+                op["security"] = []
+            if path in ("/v1/public/media/{photo_id}", "/v1/photos/{photo_id}/file", "/v1/public/radar/{stamp}.{ext}"):
+                media_types = ("image/png", "image/webp") if "/radar/" in path else ("image/jpeg", "image/png", "image/webp")
+                responses["200"]["content"] = {
+                    mime: {"schema": {"type": "string", "format": "binary"}} for mime in media_types
+                }
+                responses.setdefault("404", {"description": "找不到檔案", **error_ref})
+            if path == "/v1/line/webhook":
+                op["requestBody"] = {"required": True, "content": {"application/json": {"schema": {"type": "object"}}}}
+                responses.setdefault("503", {"description": "未啟用 LINE", **error_ref})
+            if path == "/v1/health":
+                op["security"] = [{}, {"BearerAuth": []}]
+            if path in ("/v1/auth/login", "/v1/line/webhook"):
+                responses.setdefault("401", common_errors["401"])
+            for param in op.get("parameters", []):
+                if param["in"] == "header" and param["name"].lower() in ("x-upload-token", "x-line-signature"):
+                    # Optional in FastAPI only to return the route's own 404 / 401 on omission.
+                    param.update(required=True, schema={"type": "string", "maxLength": 128})
+            if path == "/v1/public/reports/{report_id}/photos":
+                responses.setdefault("404", {"description": "通報或上傳授權無效", **error_ref})
+            if method in ("post", "patch", "put") and (
+                path.startswith(("/v1/cases/", "/v1/platforms", "/v1/demo/"))
+                or path.endswith(("/reports", "/community-report"))
+            ):
+                responses.setdefault("409", {"description": "資源狀態衝突，請重新確認", **error_ref})
             for code, body in (public_errors if is_public else common_errors).items():
                 responses.setdefault(code, body)
     app.openapi_schema = schema

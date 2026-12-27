@@ -2,8 +2,12 @@
 from __future__ import annotations
 
 import logging
+from functools import lru_cache
+from pathlib import Path
 
+from alembic.script import ScriptDirectory
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -28,7 +32,19 @@ def _principal_or_none(request: Request, db=Depends(get_db)) -> Principal | None
         return None
 
 
-@router.get("/health", summary="Service health check")
+class ServiceStatus(BaseModel):
+    status: str
+    service: str
+
+
+class ServiceHealth(ServiceStatus):
+    auth_required: bool | None = None
+    version: str | None = None
+    demo_mode: bool | None = None
+    channels: dict[str, bool | str] | None = None
+
+
+@router.get("/health", response_model=ServiceHealth, response_model_exclude_none=True, summary="Service health check")
 def health(principal: Principal | None = Depends(_principal_or_none)) -> dict:
     body: dict = {
         "status": "ok",
@@ -46,15 +62,24 @@ def health(principal: Principal | None = Depends(_principal_or_none)) -> dict:
     return body
 
 
-@router.get("/ready", summary="Readiness check (includes the database)",
+@lru_cache(maxsize=1)
+def _migration_heads() -> frozenset[str]:
+    scripts = Path(__file__).resolve().parents[2] / "alembic"
+    return frozenset(ScriptDirectory(str(scripts)).get_heads())
+
+
+@router.get("/ready", response_model=ServiceStatus, summary="Readiness check (includes the database)",
             responses={503: {"description": "資料庫無法使用"}})
 def ready(request: Request, db: Session = Depends(get_db)) -> dict:
-    """For monitoring: 200 only while the database answers. /v1/health stays a
+    """For monitoring: 200 only when the database is at the expected revision. /v1/health stays a
     liveness check that needs nothing but the process itself, so a database
     outage does not make a platform restart the API."""
     ratelimit.enforce(request, "public_get", settings.RATE_LIMIT_PUBLIC_GET_PER_MINUTE)
     try:
-        db.execute(text("SELECT 1"))
+        revisions = db.execute(text("SELECT version_num FROM alembic_version"))
+        if frozenset(revisions.scalars()) != _migration_heads():
+            logger.error("readiness check failed: database migration required")
+            raise HTTPException(status_code=503, detail="服務暫時無法使用", headers={"Retry-After": "10"})
     except SQLAlchemyError as exc:
         logger.error("readiness check failed: the database does not answer (%s)", type(exc).__name__)
         # which part failed is for the log, not for an anonymous caller

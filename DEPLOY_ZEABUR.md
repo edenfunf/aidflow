@@ -96,6 +96,7 @@ CLI 會問 project / environment，選本專案與 `production`。
 
 | 變數 | 應設定的值 | 說明 |
 | --- | --- | --- |
+| `PUBLIC_DEPLOYMENT` | `true` | 檢查 HTTPS 來源、密鑰、帳號、限流與示範模式，不合格時停止啟動 |
 | `ENVIRONMENT` | `production` | 正式模式：缺少密鑰、`AUTH_REQUIRED=false` 或 `CORS_ORIGINS=*` 時拒絕啟動，並關閉 `/docs`、`/openapi.json` |
 | `DATABASE_URL` | `${POSTGRES_CONNECTION_STRING}` | Zeabur 服務間變數，會自動展開 |
 | `AUTH_REQUIRED` | `true` | 後台端點需登入 |
@@ -112,7 +113,7 @@ CLI 會問 project / environment，選本專案與 `production`。
 | `SLOW_REQUEST_LOG_MS` | `1000`（預設） | 超過此毫秒數的請求在 log 留下 `SLOW …ms METHOD path` |
 | `DEMO_KEEP_GENERATED` | `1`（預設） | 生成的平台保留最新 N 個；`0` 或負數全部保留。只在 `DEMO_MODE=true` 時有作用 |
 | `AUTH_IDLE_MINUTES` | `30`（預設） | 伺服器端閒置逾時；`0` 關閉 |
-| `AUTH_FORCE_PASSWORD_CHANGE` | `false`（預設） | `true` 時管理者建立或重設的密碼須於下次登入變更，由伺服器端強制 |
+| `AUTH_FORCE_PASSWORD_CHANGE` | `true`（公開服務必填） | `true` 時管理者建立或重設的密碼須於下次登入變更，由伺服器端強制 |
 | `RATE_LIMIT_PUBLIC_GET_PER_MINUTE` / `RATE_LIMIT_MEDIA_PER_MINUTE` | `3000` / `6000`（預設） | 公開查詢、公開照片與雷達圖檔的每 IP 上限；`0` 不限制 |
 | `RATE_LIMIT_REPORTS_PLATFORM_PER_MINUTE` | `0`（預設，不限制） | 單一平台每分鐘通報總量；開啟後灌水攻擊會讓真正的民眾也收到 429 |
 | `MAX_BODY_BYTES` / `MAX_PUBLIC_BODY_BYTES` | `1048576` / `65536`（預設） | JSON 本文上限；照片路徑另依單檔 8 MB 計算 |

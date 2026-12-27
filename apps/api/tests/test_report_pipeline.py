@@ -35,7 +35,7 @@ def test_two_distinct_reporters_create_a_case_awaiting_review(client, platform):
     assert first["case_created"] is False and first["unique_reporters"] == 1
     assert first["required_unique_reporters"] == 2
     # no LINE group is bound here: nobody is said to have been notified
-    assert "承辦人員可於後台查看" in first["message"] and "通知" not in first["message"]
+    assert first["message"] == "通報成功、系統已受理並將由專人檢視。" and "通知" not in first["message"]
 
     # the same person again (same contact, other device) — still one reporter
     dup = _submit(client, slug, client_key="device-B", reporter_contact="0912000001", lat=24.02352, lon=121.15722)
@@ -47,7 +47,7 @@ def test_two_distinct_reporters_create_a_case_awaiting_review(client, platform):
     assert second["case_created"] is True and second["unique_reporters"] == 2
     assert second["cluster_id"] == first["cluster_id"]
     assert second["case_number"].startswith("NAN-")
-    assert "審核" in second["message"]
+    assert "專人檢視" in second["message"] and "門檻" not in second["message"]
 
     # a third report joins the existing case instead of opening another
     third = _submit(client, slug, client_key="device-D", lat=24.0236, lon=121.1573)

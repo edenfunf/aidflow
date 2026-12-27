@@ -13,7 +13,7 @@ const isDev = process.env.NODE_ENV === "development";
 // the build log) instead of being copied into a header.
 const HOST = "[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*";
 const PORT = "(?::[0-9]{1,5})?";
-const HTTP_ORIGIN = new RegExp(`^https?://${HOST}${PORT}$`);
+const { apiOrigin } = require("./lib/apiOrigin.cjs");
 const HTTPS_ORIGIN_OR_WILDCARD = new RegExp(`^https://(?:\\*\\.)?${HOST}${PORT}$`);
 const LOCAL_ORIGIN = new RegExp(`^http://(?:localhost|127\\.0\\.0\\.1)${PORT}$`);
 
@@ -39,20 +39,7 @@ const embedOrigins = (process.env.EMBED_ALLOWED_ORIGINS || "")
 // NEXT_PUBLIC_API_BASE_URL when it is set at build time; otherwise it derives
 // https://api.<host> from the page's own host (http://localhost:8000 on
 // localhost). The policy below follows the same rule.
-function fixedApiOrigin() {
-  const raw = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim();
-  if (!raw) return null;
-  let origin = "";
-  try {
-    origin = new URL(raw).origin;
-  } catch {
-    origin = "";
-  }
-  if (HTTP_ORIGIN.test(origin)) return origin;
-  warn("NEXT_PUBLIC_API_BASE_URL is not an http(s) origin; the policy falls back to api.<host>");
-  return null;
-}
-const FIXED_API = fixedApiOrigin();
+const FIXED_API = apiOrigin(process.env.NEXT_PUBLIC_API_BASE_URL);
 
 // The terrain tiles live in one bucket of a host every AWS customer shares, so
 // the source is limited to that bucket's path (CSP matches by path prefix).
@@ -136,6 +123,7 @@ const revalidate = [{ key: "Cache-Control", value: "no-cache" }];
 const nextConfig = {
   // standalone is for the Docker image (NEXT_OUTPUT is set in the Dockerfile);
   // a local `next build && next start` uses the default output.
+  outputFileTracingRoot: __dirname,
   output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
   reactStrictMode: true,
   // no "X-Powered-By: Next.js" banner

@@ -7,7 +7,7 @@
 import { useEffect, useRef } from "react";
 import * as maplibregl from "maplibre-gl";
 import type { Map as MLMap } from "maplibre-gl";
-import { addTerrain, circlePolygon, collapseAttribution, loadStyle, localiseLabels } from "@/lib/mapStyle";
+import { MAP_LOCALE, addTerrain, circlePolygon, collapseAttribution, loadStyle, localiseLabels } from "@/lib/mapStyle";
 import { svgElement } from "@/lib/svgDom";
 
 export interface PickerMapProps {
@@ -47,6 +47,8 @@ export default function PickerMap({ center, zoom, point, accuracy = null, onPick
   const mapRef = useRef<MLMap | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
   const readyRef = useRef(false);
+  const current = useRef({ point, accuracy, color });
+  current.current = { point, accuracy, color };
   const onPickRef = useRef(onPick);
   onPickRef.current = onPick;
 
@@ -56,7 +58,7 @@ export default function PickerMap({ center, zoom, point, accuracy = null, onPick
     let map: MLMap | null = null;
     loadStyle().then((style) => {
       if (cancelled || !boxRef.current) return;
-      const m = new maplibregl.Map({ container: boxRef.current, style, center: [center[1], center[0]], zoom, attributionControl: false, canvasContextAttributes: { antialias: true } });
+      const m = new maplibregl.Map({ container: boxRef.current, locale: MAP_LOCALE, style, center: [center[1], center[0]], zoom, attributionControl: false, canvasContextAttributes: { antialias: true } });
       map = m;
       m.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-right");
       m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
@@ -79,6 +81,7 @@ export default function PickerMap({ center, zoom, point, accuracy = null, onPick
     return () => {
       cancelled = true;
       markerRef.current?.remove();
+      markerRef.current = null;
       map?.remove();
       mapRef.current = null;
       readyRef.current = false;
@@ -89,10 +92,16 @@ export default function PickerMap({ center, zoom, point, accuracy = null, onPick
   const sync = () => {
     const map = mapRef.current;
     if (!map || !readyRef.current) return;
+    const { point, accuracy, color } = current.current;
     if (point) {
       const ll: [number, number] = [point[1], point[0]];
       if (!markerRef.current) {
-        markerRef.current = new maplibregl.Marker({ element: markerEl(color), anchor: "bottom" }).setLngLat(ll).addTo(map);
+        markerRef.current = new maplibregl.Marker({ element: markerEl(color), anchor: "bottom", draggable: true }).setLngLat(ll).addTo(map);
+        markerRef.current.getElement().setAttribute("aria-label", "災害發生位置，可拖曳調整");
+        markerRef.current.on("dragend", () => {
+          const pos = markerRef.current?.getLngLat();
+          if (pos) onPickRef.current(pos.lat, pos.lng);
+        });
         (markerRef.current as unknown as { _updateOpacity: () => void })._updateOpacity = () => undefined; // no per-frame depth readback
       }
       else markerRef.current.setLngLat(ll);

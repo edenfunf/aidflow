@@ -7,17 +7,21 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import PortalShell from "@/components/PortalShell";
-import { ErrorBox, Skeleton } from "@/components/ui";
+import { Skeleton } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
 import { getClientKey } from "@/lib/clientKey";
 import { categoryHex } from "@/lib/labels";
 import { CategoryIcon } from "@/lib/categoryIcons";
-import ProgressRing from "@/components/ProgressRing";
-import type { PublicPlatform, SubmitReportResponse } from "@/lib/types";
+import { fmtAgo } from "@/lib/format";
+import type { ReportCategory, NearbyReport, PublicPlatform, SubmitReportResponse } from "@/lib/types";
 import { portalHref, routeSlug } from "@/lib/safeUrl";
+
+import { Icon } from "@/components/portal/Civic";
+import { groupChoices, nextCaption, receiptMessage, REVIEW_STEP, steps, validatePhotos } from "@/lib/citizenReport";
+import { requestLocation } from "@/lib/reportLocation";
 
 const PickerMap = dynamic(() => import("@/components/PickerMap"), { ssr: false, loading: () => <Skeleton className="h-full w-full" /> });
 
@@ -42,19 +46,28 @@ async function uploadWithPatience(reportId: string, file: File, uploadToken?: st
 
 export default function ReportPage() {
   const slug = routeSlug(useParams<{ slug: string }>().slug);
+  const [version, setVersion] = useState(0);
+  return <ReportForm key={slug + version} slug={slug} restart={() => setVersion(v => v + 1)}/>;
+}
+
+function ReportForm({ slug, restart }: { slug: string; restart: () => void }) {
   const [platform, setPlatform] = useState<PublicPlatform | null>(null);
   const [category, setCategory] = useState("");
   const [point, setPoint] = useState<[number, number] | null>(null);
   const [geo, setGeo] = useState<GeoState>("idle");
   const [accuracy, setAccuracy] = useState<number | null>(null);
+  const [matches, setMatches] = useState<NearbyReport[]>([]);
+  const [checking, setChecking] = useState(false);
+  const [lookupFailed, setLookupFailed] = useState(false);
+  const [confirmed, setConfirmed] = useState<string | null>(null);
+  const cancelLocation = useRef<(() => void) | null>(null);
+  useEffect(() => () => cancelLocation.current?.(), []);
+  const sending = useRef(false);
   const [address, setAddress] = useState("");
   const [description, setDescription] = useState("");
   const [role, setRole] = useState("citizen");
   const [files, setFiles] = useState<File[]>([]);
   const [subscribe, setSubscribe] = useState(false);
-  // typing an e-mail means "keep me posted" — tick the box once, but never
-  // re-tick it after the person deliberately unticked it
-  const subscribeTouched = useRef(false);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
@@ -64,43 +77,69 @@ export default function ReportPage() {
   const [photoNote, setPhotoNote] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    api.publicPlatform(slug).then(setPlatform).catch((e) => setError((e as Error).message));
-  }, [slug]);
-
   const previews = useMemo(() => files.map((f) => ({ name: f.name, url: URL.createObjectURL(f) })), [files]);
   useEffect(() => () => previews.forEach((p) => URL.revokeObjectURL(p.url)), [previews]);
 
+  useEffect(() => {
+    setConfirmed(null);
+    setMatches([]);
+    setLookupFailed(false);
+    setReviewedNear(false);
+    setChecking(Boolean(point && category));
+    if (!point || !category) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      api.nearbyReports(slug, { lat: +point[0].toFixed(3), lon: +point[1].toFixed(3), category })
+        .then((r) => { if (!cancelled) setMatches(r.items); })
+        .catch(() => { if (!cancelled) setLookupFailed(true); })
+        .finally(() => { if (!cancelled) { window.clearTimeout(timeout); setChecking(false); } });
+    }, 250);
+    // A slow lookup must never prevent a report.
+    const timeout = window.setTimeout(() => {
+      if (!cancelled) { cancelled = true; setChecking(false); setLookupFailed(true); }
+    }, 4000);
+    return () => { cancelled = true; window.clearTimeout(timer); window.clearTimeout(timeout); };
+  }, [slug, point, category]);
+
+  function clearPoint() {
+    cancelLocation.current?.();
+    setGeo("idle");
+    setPoint(null);
+    setAccuracy(null);
+    setConfirmed(null);
+    setMatches([]);
+  }
+
   function locate() {
-    if (!navigator.geolocation) {
-      setGeo("manual");
-      return;
-    }
+    cancelLocation.current?.();
     setGeo("locating");
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setPoint([pos.coords.latitude, pos.coords.longitude]);
-        setAccuracy(Math.round(pos.coords.accuracy));
-        setGeo("ok");
-      },
-      () => setGeo("denied"),
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 }
-    );
+    cancelLocation.current = requestLocation(navigator.geolocation, (coords) => {
+      if (!coords) {
+        setGeo("denied");
+        return;
+      }
+      setMapOpen(true);
+      setPoint([coords.latitude, coords.longitude]);
+      setAccuracy(Math.round(coords.accuracy));
+      setGeo("ok");
+    });
   }
 
   // no mail server: the e-mail field and the subscription are not shown, and nothing of them is sent
   const emailOn = platform?.email_notifications === true;
   const subscribed = emailOn && subscribe;
-  const emailOk = !subscribed || EMAIL_RE.test(email.trim());
-  const emailError = subscribed && email.trim() !== "" && !EMAIL_RE.test(email.trim());
+  const emailError = emailOn && email.trim() !== "" && !EMAIL_RE.test(email.trim());
+  const emailOk = !emailError && (!subscribed || email.trim() !== "");
 
   async function submit() {
-    if (!platform || !category || !emailOk) return;
+    if (step < 2 || !canMove || sending.current) return;
+    sending.current = true;
     setSubmitting(true);
     setError(null);
     try {
       const res = await api.submitReport(slug, {
         category,
+        confirmed_cluster_id: confirmed,
         description: description.trim() || null,
         lat: point?.[0] ?? null,
         lon: point?.[1] ?? null,
@@ -133,269 +172,344 @@ export default function ReportPage() {
       }
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (e) {
+      if (e instanceof ApiError && e.status === 409) { setConfirmed(null); setMatches([]); }
       setError((e as Error).message);
     } finally {
+      sending.current = false;
       setSubmitting(false);
     }
   }
 
-  const canSubmit = Boolean(platform && category && !submitting && emailOk);
+  const categoryName = platform?.report_categories.find((c) => c.key === category)?.label;
+
   const center = point ?? platform?.map.center ?? [23.91, 120.69];
+
+  const [step, setStep] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
+  const [contactOpen, setContactOpen] = useState(false);
+  const [editField, setEditField] = useState("");
+  const [reviewedNear, setReviewedNear] = useState(false);
+  const extraOptions = useRef<HTMLDivElement>(null);
+  const editingContact = step === 2 && editField === "聯絡方式";
+  const picker = useRef<HTMLDivElement>(null);
+  const nearby = useRef<HTMLDivElement>(null);
+  const [fileError, setFileError] = useState("");
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    api.publicPlatform(slug).then(p => {
+      if (!active) return;
+      setPlatform(p);
+      if (p.reporter_roles.length && !p.reporter_roles.some(r => r.key === "citizen")) setRole(p.reporter_roles[0].key);
+    }).catch(e => { if (active) setError(e.message); });
+    return () => { active = false; };
+  }, [slug, retry]);
+
+  useEffect(() => {
+    if (error) document.getElementById("send-error")?.scrollIntoView({ block: "center" });
+  }, [error]);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const exitDialog = useRef<HTMLDialogElement>(null);
+  const camera = useRef<HTMLInputElement>(null);
+  const router = useRouter();
+  const session = useRef("");
+  const dirty = Boolean(category || point || address || name || description || files.length || email || phone);
+  const hasPlace = Boolean(point || address.trim());
+  const extras = Boolean(files.length || description.trim() || name.trim() || phone.trim() || email.trim());
+  const selected = matches.find(m => m.cluster_id === confirmed);
+  const choices = groupChoices(platform?.report_categories ?? []);
+  const canMove = Boolean(platform && category && !checking && geo !== "locating" && !submitting && (step < 2 || emailOk));
+
+  // History contains only a step number and a per-mount identifier. Never save form data.
+  useEffect(() => {
+    session.current = Date.now().toString(36);
+    const previousRestoration = window.history.scrollRestoration;
+    window.history.scrollRestoration = "manual";
+    window.history.replaceState({ wizard: session.current, step: 0, entry: true }, "", window.location.pathname);
+    function onBack(e: PopStateEvent) {
+      if (e.state?.wizard !== session.current || sending.current) return;
+      if (e.state.entry && exitDialog.current) {
+        // A selection has created a guard entry. Keep the form mounted until the
+        // person explicitly leaves or decides to continue.
+        window.history.pushState({ wizard: session.current, step: 0 }, "", window.location.pathname);
+        if (!exitDialog.current.open) exitDialog.current.showModal();
+        return;
+      }
+      if (Number.isInteger(e.state.step) && e.state.step >= 0 && e.state.step <= REVIEW_STEP) {
+        if (e.state.step === 3 || e.state.step === 0) setEditField("");
+        setStep(e.state.step);
+        setError(null);
+      }
+    }
+    window.addEventListener("popstate", onBack);
+    return () => {
+      window.removeEventListener("popstate", onBack);
+      window.history.scrollRestoration = previousRestoration;
+    };
+  }, []);
+  useEffect(() => {
+    if (platform || result) {
+      heading.current?.focus({ preventScroll: true });
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
+  }, [step, result, platform, editField]);
+  useEffect(() => {
+    if (step === 1 && mapOpen && !result) picker.current?.scrollIntoView({ block: "center" });
+  }, [step, mapOpen, result]);
+  useEffect(() => {
+    if (expanded) extraOptions.current?.scrollIntoView({ block: "start" });
+  }, [expanded]);
+  useEffect(() => {
+    if (result ? !submitting : !dirty) return;
+    const confirmExit = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = true; };
+    window.addEventListener("beforeunload", confirmExit);
+    return () => window.removeEventListener("beforeunload", confirmExit);
+  }, [dirty, result, submitting]);
+
+  function go(target: number) {
+    if (sending.current) return;
+    setError(null);
+    if (target < step && window.history.state?.wizard === session.current && window.history.state.step === step) {
+      window.history.go(target - step);
+      return;
+    }
+    window.history.pushState({ wizard: session.current, step: target }, "", window.location.pathname);
+    setStep(target);
+  }
+
+  const checkNearby = step === 1 && matches.length > 0 && !confirmed && !reviewedNear;
+  function proceed() {
+    if (step === REVIEW_STEP || (step === 2 && !editField)) { void submit(); return; }
+    if (checkNearby) {
+      setReviewedNear(true);
+      nearby.current?.focus({ preventScroll: true });
+      nearby.current?.scrollIntoView({ block: "start" });
+      return;
+    }
+    if (editField && step > 0 && window.history.state?.wizard === session.current) {
+      window.history.go(3 - step);
+    } else go(step + 1);
+  }
+
+  function addPictures(input: HTMLInputElement) {
+    const chosen = Array.from(input.files ?? []);
+    input.value = "";
+    const problem = validatePhotos(chosen, 5 - files.length);
+    setFileError(problem);
+    if (!problem) setFiles([...files, ...chosen]);
+  }
+
+  function choose(c: ReportCategory) {
+    const on = category === c.key;
+    function select() {
+      if (window.history.state?.entry && window.history.state.wizard === session.current) {
+        window.history.pushState({ wizard: session.current, step: 0 }, "", window.location.pathname);
+      }
+      setCategory(c.key);
+    }
+    return <button type="button" key={c.key} aria-pressed={on} className="c-choice" onClick={select}>
+      <span className="c-symbol" style={{ color: categoryHex(c.key) }}><CategoryIcon category={c.key} size={32}/></span>
+      <strong>{c.key === "other" ? "其他或不確定" : c.label}</strong>
+      {on && <span className="c-picked"><Icon name="check" size={18}/></span>}
+    </button>;
+  }
+
+  function viewRow(label: string, value: ReactNode, index: number) {
+    return <div className="c-review-row">
+      <div><span>{label}</span><strong>{value}</strong></div>
+      <button type="button" className="c-edit" aria-label={"修改" + label} onClick={() => {
+        if (label === "聯絡方式") setContactOpen(true);
+        setEditField(index === 0 ? "" : label);
+        go(index);
+      }} disabled={submitting}>
+        <Icon name="pencil" size={19}/>修改</button>
+    </div>;
+  }
 
   if (result) {
     const caseHref = result.case_id ? portalHref(slug, "cases", result.case_id) : null;
-    return (
-      <PortalShell platform={platform} slug={slug}>
-        <div className="mx-auto max-w-xl">
-          <div className="af-panel p-6">
-            <div className="flex items-center gap-2.5">
-              <span className="af-check grid h-9 w-9 place-items-center rounded-full text-white" style={{ background: "var(--st-done)" }}>
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M5 12.5 10 17.5 19 7" />
-                </svg>
-              </span>
-              <h1 className="text-[26px] font-bold text-[var(--ink)]">通報已送出</h1>
-            </div>
-            <p className="mt-3 text-[18px] leading-relaxed text-[var(--ink-2)]">{result.message}</p>
-            {photoNote ? <p className="mt-1 text-[15px] text-[var(--muted)]">{photoNote}</p> : null}
-            {result.cluster_id ? (
-              <div className="af-subtle mt-4 flex items-center gap-4 p-4">
-                <ProgressRing value={result.unique_reporters} total={result.required_unique_reporters} label="不同回報者" />
-                <div className="text-[15px] leading-relaxed text-[var(--ink-2)]">
-                  {result.unique_reporters >= result.required_unique_reporters ? (
-                    <>
-                      <div className="text-[17px] font-semibold text-[var(--st-active)]">已成案，承辦人員審核中</div>
-                      承辦人員會判斷由權責單位處理（上報 EMIC），或開放民眾協助處理。
-                    </>
-                  ) : (
-                    <>
-                      <div className="text-[17px] font-semibold text-[var(--st-pending)]">通報已收到，尚未成案</div>
-                      同一地點有 {result.required_unique_reporters} 位以上民眾回報時會自動成案；您可以把通報連結分享給在場的人。
-                    </>
-                  )}
-                </div>
-              </div>
-            ) : null}
-            {result.notify_opt_in ? (
-              <div className="mt-3 rounded bg-[var(--surface-2)] px-4 py-3 text-[15px] text-[var(--ink-2)]">
-                案件每次更新狀態，都會寄信到 <b>{email}</b>；信中附有取消通知的連結。
-              </div>
-            ) : emailOn && email.trim() ? (
-              <div className="mt-3 rounded bg-[var(--surface-2)] px-4 py-3 text-[15px] text-[var(--ink-2)]">
-                案件更新時<b>不會寄信給您</b>；可隨時從「處理進度」頁面查詢。
-              </div>
-            ) : null}
-            <div className="mt-5 flex flex-col gap-2.5">
-              {caseHref ? (
-                <Link href={caseHref} className="af-btn af-btn-primary af-btn-lg">
-                  查看處理進度 {result.case_number ? `（${result.case_number}）` : ""}
-                </Link>
-              ) : (
-                <Link href={portalHref(slug)} className="af-btn af-btn-primary af-btn-lg">
-                  回到災情地圖
-                </Link>
-              )}
-              <button
-                type="button"
-                className="af-btn af-btn-secondary af-btn-lg"
-                onClick={() => {
-                  setResult(null);
-                  setCategory("");
-                  setDescription("");
-                  setFiles([]);
-                  setPhotoNote(null);
-                }}
-              >
-                再通報一筆
-              </button>
-            </div>
-            <p className="mt-5 text-[14px] leading-relaxed text-[var(--faint)]">您留下的聯絡資料僅供承辦人員聯繫{emailOn ? "與寄送您訂閱的進度通知" : ""}，不會公開。公開頁面上的位置已粗化、文字已去識別化，照片會移除拍攝位置等資訊。</p>
-          </div>
+    return <PortalShell platform={platform} slug={slug}>
+      <section className="c-sheet c-receipt">
+        <span className="c-success"><Icon name="check" size={48}/></span>
+        <h1 ref={heading} tabIndex={-1}>通報已送出</h1>
+        <p>{receiptMessage(result.message, address, Boolean(point))}</p>
+        <div className="c-ticket">
+          <strong>{categoryName}</strong>
+          {address.trim() && <p>填寫的地點　{address.trim()}</p>}
+          {!caseHref && <small>目前還沒有案件編號，不用重複通報。</small>}
+          {result.case_number && <p>案件編號 <bdi>{result.case_number}</bdi></p>}
+          {result.case_number && <small>可以將這個畫面截圖，留著查進度。</small>}
+          <p role="status">{submitting && files.length ? "照片上傳中，請先不要關閉畫面。" : photoNote}</p>
+          {result.notify_opt_in && <p>進度更新時會寄信到 {email}。可從信中取消通知。</p>}
         </div>
-      </PortalShell>
-    );
+        {!submitting && <div className="c-stack">
+          {caseHref && <Link className="c-action c-green" href={caseHref}>查看這件的進度 <Icon name="right"/></Link>}
+          {!caseHref && <Link href="/" className="c-action c-green">完成，回首頁</Link>}
+          <Link className="c-action" href={portalHref(slug)}>查看災情地圖</Link>
+          <button type="button" className="c-link" onClick={restart}>再通報一筆</button>
+        </div>}
+      </section>
+    </PortalShell>;
   }
 
-  return (
-    <PortalShell platform={platform} slug={slug}>
-      <div className="mx-auto max-w-xl pb-28 sm:pb-0">
-        <div className="mb-4">
-          <h1 className="text-[28px] font-bold leading-tight text-[var(--ink)]">我要通報災情</h1>
-          <p className="mt-2 rounded-md border px-3 py-2 text-[16px] font-medium" style={{ borderColor: "#fecdca", background: "#fef3f2", color: "#b42318" }}>
-            危及生命請先撥打 <a href="tel:119" className="-my-1 inline-block px-1 py-1 font-bold underline">119</a>。
-          </p>
-          <p className="mt-2 text-[15px] text-[var(--muted)]">免登入、免註冊。承辦人員收到通報後會審核處理方式。</p>
-        </div>
-        {error ? (
-          <div className="mb-3">
-            <ErrorBox message={error} />
-          </div>
-        ) : null}
+  const contactFields = <>
+    <p className="c-hint">您的聯絡資料不會公開。只供承辦人員查證災情{emailOn ? "及寄送您選擇接收的通知" : ""}。您可要求查詢、更正或刪除。</p>
+    <label className="c-field">稱呼（選填）<input value={name} onChange={e=>setName(e.target.value)} maxLength={100} autoComplete="name"/></label>
+    <label className="c-field">電話（選填）<input type="tel" value={phone} onChange={e=>setPhone(e.target.value)} maxLength={100} autoComplete="tel"/></label>
+    {emailOn && <>
+      <label className="c-opt"><input type="checkbox" checked={subscribe} onChange={e=>setSubscribe(e.target.checked)}/>我想用電子郵件收到進度通知</label>
+      <label className="c-field">電子信箱{subscribe ? "（接收通知必填）" : "（選填）"}
+        <input type="email" autoComplete="email" placeholder="name@example.com" maxLength={254} value={email} onChange={e=>setEmail(e.target.value)} aria-invalid={emailError} required={subscribe}/>
+      </label>
+      {!emailOk && <div role="alert" className="c-notice">{emailError ? "信箱格式不正確，請確認信箱，例如 name@example.com。" : "要收到通知，請填寫電子信箱，或取消勾選。"}</div>}
+    </>}
+  </>;
 
-        {/* 1. what */}
-        <section className="af-panel mb-3 p-4 sm:p-5">
-          <h2 className="mb-3 text-[19px] font-semibold text-[var(--ink)]">1. 發生什麼事？</h2>
-          {!platform ? (
-            <Skeleton className="h-28" />
-          ) : (
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-              {platform.report_categories.map((c) => {
-                const on = category === c.key;
-                return (
-                  <button
-                    key={c.key}
-                    type="button"
-                    onClick={() => setCategory(c.key)}
-                    aria-pressed={on}
-                    className="flex min-h-[56px] items-center gap-2.5 rounded-md border px-3 py-3 text-left text-[17px] font-medium transition"
-                    style={{
-                      borderColor: on ? "var(--brand)" : "var(--line-2)",
-                      background: on ? "var(--brand)" : "var(--surface)",
-                      color: on ? "#fff" : "var(--ink)",
-                    }}
-                  >
-                    <span className="inline-grid h-9 w-9 flex-none place-items-center rounded-full text-white" style={{ background: on ? "rgba(255,255,255,0.22)" : categoryHex(c.key) }}>
-                      <CategoryIcon category={c.key} size={19} />
-                    </span>
-                    {c.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </section>
-
-        {/* 2. where */}
-        <section className="af-panel mb-3 p-4 sm:p-5">
-          <h2 className="mb-3 text-[19px] font-semibold text-[var(--ink)]">2. 在哪裡？</h2>
-          <button type="button" className="af-btn af-btn-primary af-btn-lg w-full" onClick={locate} disabled={geo === "locating"}>
-            {geo === "locating" ? (
-              <>
-                <span className="af-spinner" /> 定位中…
-              </>
-            ) : (
-              "使用目前位置（GPS 定位）"
-            )}
-          </button>
-          <div className="mt-2 text-[15px] text-[var(--muted)]">
-            {geo === "ok" && point ? `已定位（誤差約 ${accuracy ?? "?"} 公尺）` : geo === "denied" ? "無法取得定位，請在地圖上點選位置" : "或直接在下方地圖點選位置"}
-          </div>
-          <div className="mt-2 overflow-hidden rounded-md border" style={{ borderColor: "var(--line)" }}>
-            <div className="h-64">
-              <PickerMap
-                center={center}
-                zoom={point ? 15 : platform?.map.zoom ?? 11}
-                point={point}
-                accuracy={geo === "ok" ? accuracy : null}
-                color={category ? categoryHex(category) : undefined}
-                onPick={(lat, lon) => {
-                  setPoint([lat, lon]);
-                  setGeo("manual");
-                }}
-              />
-            </div>
-          </div>
-          <div className="mt-1.5 text-[14px] text-[var(--muted)]">{point ? `座標 ${point[0].toFixed(5)}, ${point[1].toFixed(5)}` : "尚未選擇位置（有位置的通報才能與附近其他人的回報合併）"}</div>
-          <input className="af-input mt-2" placeholder="地點補充（選填，例如：台14甲線 18K 清境下方）" value={address} onChange={(e) => setAddress(e.target.value)} maxLength={300} />
-        </section>
-
-        {/* 3. photo */}
-        <section className="af-panel mb-3 p-4 sm:p-5">
-          <h2 className="mb-3 text-[19px] font-semibold text-[var(--ink)]">3. 現場照片（選填）</h2>
-          <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" multiple className="hidden" onChange={(e) => setFiles([...files, ...Array.from(e.target.files || [])].slice(0, 5))} />
-          <div className="flex flex-wrap gap-2.5">
-            {previews.map((p, i) => (
-              <div key={p.url} className="relative h-24 w-24 overflow-hidden rounded-md border" style={{ borderColor: "var(--line)" }}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={p.url} alt={p.name} className="h-full w-full object-cover" />
-                <button type="button" className="absolute right-1 top-1 rounded bg-black/60 px-1.5 text-[13px] text-white" onClick={() => setFiles(files.filter((_, j) => j !== i))} aria-label="移除照片">
-                  ✕
-                </button>
-              </div>
-            ))}
-            {files.length < 5 ? (
-              <button type="button" className="flex h-24 w-24 flex-col items-center justify-center rounded-md border border-dashed text-[15px] text-[var(--muted)]" style={{ borderColor: "var(--line-2)" }} onClick={() => fileInput.current?.click()}>
-                <span className="text-2xl leading-none">＋</span>
-                拍照／上傳
-              </button>
-            ) : null}
-          </div>
-          <div className="mt-2 text-[14px] text-[var(--faint)]">最多 5 張，每張 8 MB 以內。照片會公開於案件頁（已移除拍攝位置等資訊），請避免拍到人臉與車牌。</div>
-        </section>
-
-        {/* 4. description */}
-        <section className="af-panel mb-3 p-4 sm:p-5">
-          <h2 className="mb-3 text-[19px] font-semibold text-[var(--ink)]">4. 簡單描述（選填）</h2>
-          <textarea className="af-input" placeholder="例如：路基掏空約 30 公尺，車輛無法通行，仍有落石" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} />
-          <div className="mt-3 text-[15px] font-medium text-[var(--ink-2)]">我是</div>
-          <div className="mt-1.5 flex flex-wrap gap-2">
-            {(platform?.reporter_roles || []).map((r) => (
-              <button key={r.key} type="button" onClick={() => setRole(r.key)} className={`af-chip !px-3.5 !py-2 !text-[15px] ${role === r.key ? "af-chip-on" : ""}`} aria-pressed={role === r.key}>
-                {r.label}
-              </button>
-            ))}
-          </div>
-        </section>
-
-        {/* 5. progress subscription */}
-        <section className="af-panel mb-3 p-4 sm:p-5">
-          <h2 className="mb-2 text-[19px] font-semibold text-[var(--ink)]">{emailOn ? "5. 想知道後續處理進度嗎？（選填）" : "5. 聯絡資料（選填）"}</h2>
-          {emailOn ? (
-            <label className="flex cursor-pointer items-start gap-3 rounded-md border p-3" style={{ borderColor: subscribe ? "var(--brand)" : "var(--line-2)", background: subscribe ? "var(--surface-2)" : undefined }}>
-              <input type="checkbox" className="mt-1 h-5 w-5 flex-none accent-[var(--brand)]" checked={subscribe} onChange={(e) => {
-                  subscribeTouched.current = true;
-                  setSubscribe(e.target.checked);
-                }} />
-              <span>
-                <span className="block text-[17px] font-medium text-[var(--ink)]">我要接收案件處理進度通知</span>
-                <span className="block text-[14px] text-[var(--muted)]">案件狀態更新時寄信通知您；不留資料也可以正常通報。</span>
-              </span>
-            </label>
-          ) : (
-            <p className="text-[14px] text-[var(--muted)]">不留資料也可以正常通報；處理進度可隨時在本網站的「處理進度」查看。</p>
-          )}
-          <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
-            {emailOn ? (
-              <label className="sm:col-span-2">
-                <span className="af-label">Email{subscribe ? "（接收通知必填）" : "（選填）"}</span>
-                <input className="af-input mt-1" type="email" inputMode="email" autoComplete="email" placeholder="name@example.com" value={email} onChange={(e) => {
-                  setEmail(e.target.value);
-                  if (!subscribeTouched.current && e.target.value.trim()) setSubscribe(true);
-                }} maxLength={254} aria-invalid={emailError} />
-                {emailError ? <span className="mt-1 block text-[14px] text-[var(--sev-high)]">Email 格式不正確</span> : null}
-              </label>
-            ) : null}
-            <label>
-              <span className="af-label">稱呼（選填）</span>
-              <input className="af-input mt-1" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} maxLength={100} />
-            </label>
-            <label>
-              <span className="af-label">電話（選填，供承辦聯繫）</span>
-              <input className="af-input mt-1" inputMode="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={100} />
-            </label>
-          </div>
-          <p className="mt-3 text-[13.5px] leading-relaxed text-[var(--faint)]">
-            個人資料蒐集告知：{emailOn
-              ? "本平台蒐集您選填的稱呼、電話與 Email，僅用於災情查證聯繫及寄送本案處理進度，不會公開或作其他用途；您可隨時透過通知信中的連結取消。"
-              : "本平台蒐集您選填的稱呼與電話，僅用於災情查證聯繫，不會公開或作其他用途。"}
-            依個人資料保護法，您可請求查詢、更正或刪除。
-          </p>
-        </section>
-
-        <div className="fixed inset-x-0 bottom-0 z-10 border-t bg-[var(--bg)]/95 px-3 py-3 backdrop-blur sm:static sm:border-0 sm:bg-transparent sm:px-0" style={{ borderColor: "var(--line)" }}>
-          <button type="button" className="af-btn af-btn-lg w-full !py-4 !text-[20px] font-bold text-white disabled:opacity-60" style={{ background: canSubmit ? "#d92d20" : "var(--brand)" }} disabled={!canSubmit} onClick={submit}>
-            {submitting ? (
-              <>
-                <span className="af-spinner" /> 送出中…
-              </>
-            ) : category ? (
-              `送出通報：${platform?.report_categories.find((c) => c.key === category)?.label ?? ""}`
-            ) : (
-              "請先選擇災情類別"
-            )}
-          </button>
-        </div>
+  return <PortalShell platform={platform} slug={slug} onExit={() => {
+    if (dirty || submitting) exitDialog.current?.showModal();
+    else router.push("/");
+  }}>
+    <dialog className="c-dialog" ref={exitDialog} aria-labelledby="exit-title">
+      <h2 id="exit-title">{submitting ? "正在送出，請稍候" : "要離開通報嗎？"}</h2>
+      {!submitting && <p>離開後，剛才填的內容會清空。</p>}
+      <div className="c-stack">
+        <button className="c-action c-green" type="button" onClick={() => exitDialog.current?.close()}>{submitting ? "知道了" : "繼續填寫"}</button>
+        {!submitting && <button className="c-action" type="button" onClick={() => router.replace("/")}>離開，回首頁</button>}
       </div>
-    </PortalShell>
-  );
+    </dialog>
+    {!platform ? error ? <div className="c-sheet" role="alert"><p>目前無法開啟這個事件。請重新載入，或回首頁選擇事件。</p>
+      <button className="c-action" type="button" onClick={() => { setError(null); setRetry(v => v+1); }}>重新載入</button></div> : <Skeleton className="h-60"/> :
+      <>
+        <div className="c-journey">
+          <div className="c-event-line"><span>{platform.name}</span><b>{step === REVIEW_STEP ? "送出前確認" : `第 ${step+1} 步，共 ${steps.length} 步`}</b></div>
+          <ol aria-label="通報步驟">{steps.map((s,i)=><li key={s} aria-current={i === step ? "step" : undefined} className={i <= step ? "is-past" : ""}>
+            {i < step && <Icon name="check" size={18}/>}{i === 2 && editingContact ? "留資料" : s}
+          </li>)}</ol>
+        </div>
+        <section className={step === 0 ? "c-sheet c-choices" : "c-sheet"} aria-labelledby="question">
+          <h1 id="question" ref={heading} tabIndex={-1}>{["發生什麼事？","災情在哪裡？",editingContact ? "怎麼聯絡您？" : "有現場照片嗎？","送出前，請看一遍"][step]}{step < 3 && <span className={step === 0 ? "c-need is-required" : "c-need"}>{step === 0 ? "必填" : "選填"}</span>}</h1>
+          {step === 0 && <>
+            <p className="c-lead">這一步一定要選，選錯可以重選。其他步驟都是選填。</p>
+            <div className="c-options" role="group" aria-label="災情類別">
+              {choices.main.map(choose)}
+              {choices.other && choose(choices.other)}
+              {choices.more.length > 0 && <button type="button" className="c-choice c-more" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+                <Icon name={expanded ? "down" : "plus"} size={26}/>{expanded ? "收起類別" : "看更多類別"}
+              </button>}
+            </div>
+            {expanded && <div ref={extraOptions} className="c-other-options">
+              <h2>更多災情類別</h2>
+              <div className="c-options mt-3">{choices.more.map(choose)}</div>
+            </div>}
+            {!expanded && choices.more.length > 0 && <p className="c-hint">更多類別包含 {choices.more.slice(0,3).map(c => c.label).join("、")}等。</p>}
+          </>}
+          {step === 1 && <>
+            <p className="c-lead">建議提供地點，承辦人員才找得到。人在現場可以用定位，也可以只寫地標或路口。</p>
+            <button type="button" className="c-action c-green c-wide" disabled={geo === "locating"} onClick={locate}>
+              <Icon name="target"/>{geo === "locating" ? "正在定位…" : point ? "重新用手機定位" : "用我現在的位置"}
+            </button>
+            <div aria-live="polite">
+              {geo === "locating" && <div className="c-notice">手機若詢問能否使用位置，請按「允許」。<button type="button" className="c-link" onClick={clearPoint}>取消定位</button></div>}
+              {geo === "denied" && <div className="c-notice">{point ? "沒能重新定位，已保留原位置。" : "手機無法定位。請直接在下方寫地點，或從地圖選擇。"}</div>}
+              {point && <div className="c-point"><span>{geo === "ok" ? `已定位，誤差約 ${accuracy ?? "?"} 公尺` : "已在地圖上標出地點"}</span><button type="button" className="c-link" onClick={clearPoint}>清除圖釘</button></div>}
+            </div>
+            <label className="c-field">地點或附近地標（選填）
+              <input value={address} onChange={e => setAddress(e.target.value)} maxLength={300} placeholder="例如：埔里國小正門前"/>
+            </label>
+            <button type="button" className="c-link" aria-expanded={mapOpen} onClick={() => setMapOpen(!mapOpen)}>
+              <Icon name="map"/>{mapOpen ? "收起地圖" : "打開地圖選位置"}<Icon name="down" size={20}/>
+            </button>
+            {mapOpen && <>
+              <p className="c-hint">點一下災害發生處。點錯可以再點一次，或拖動圖釘。</p>
+              <div ref={picker} className="c-picker">
+                <PickerMap center={center} zoom={point ? 15 : platform.map.zoom ?? 11} point={point}
+                  accuracy={geo === "ok" ? accuracy : null} color={categoryHex(category)} onPick={(lat,lon) => {
+                    cancelLocation.current?.();
+                    setPoint([lat,lon]);
+                    setGeo("manual");
+                  }}/>
+              </div>
+            </>}
+            <p className="c-hint">公開地圖只顯示大致位置。</p>
+            <div role="status">{checking ? "正在比對附近災情…" : lookupFailed ? "暫時無法比對附近災情，仍可繼續。" : point && !matches.length ? "附近沒有相似通報。" : ""}</div>
+            {matches.length > 0 && <div ref={nearby} className="c-matches" tabIndex={-1}>
+              <h2>附近有人通報，和您看到的一樣嗎？</h2>
+              <p>同一件事可以選下方通報來補充。不確定就按「繼續通報」。</p>
+              {matches.map(m => <button type="button" key={m.cluster_id} aria-pressed={m.cluster_id === confirmed} onClick={() => { setReviewedNear(true); setConfirmed(m.cluster_id === confirmed ? null : m.cluster_id); }}>
+                <strong>{m.town} {m.category_label} · {m.status_label}</strong>
+                <small>{fmtAgo(m.last_reported_at)}</small>
+                <span className="c-images">{m.photos.map(path =>
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img key={path} src={api.mediaUrl(path)} alt={m.category_label + "現場照片"}/>
+                )}</span>
+                {m.photos.length === 0 && <small>尚無現場照片</small>}
+                <b>{confirmed === m.cluster_id ? "✓ 已選同一災點，點此取消" : "這是同一災點"}</b>
+              </button>)}
+            </div>}
+          </>}
+          {step === 2 && <>
+            {!editingContact && <>
+            <p className="c-lead">沒照片也可以。請留在安全的地方。</p>
+            {files.length < 5 && <div className="c-photo-actions">
+              <input hidden ref={camera} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={e => addPictures(e.target)}/>
+              <input hidden ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={e => addPictures(e.target)}/>
+              <button type="button" className="c-action" onClick={()=>camera.current?.click()}><Icon name="camera" size={32}/>拍攝現場照片</button>
+              <button type="button" className="c-action" onClick={()=>fileInput.current?.click()}><Icon name="photo" size={32}/>選擇照片</button>
+            </div>}
+            {fileError && <div role="alert" className="c-notice">{fileError}</div>}
+            {previews.length > 0 && <div className="c-images">{previews.map((p,i) => <div key={p.url}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={p.url} alt={`照片 ${i+1}`}/>
+              <button className="c-link" type="button" aria-label={`移除第 ${i+1} 張照片`} onClick={()=>{ setFiles(files.filter((_,j)=>j!==i)); setFileError(""); }}><Icon name="close" size={19}/>移除</button>
+            </div>)}</div>}
+            <p className="c-hint">最多 5 張，每張 8 MB 以內。<b>照片和說明會公開</b>，請避開人臉、車牌、門牌和聯絡資料。</p>
+            <label className="c-field">想補充什麼？（選填）
+              <textarea rows={2} maxLength={2000} placeholder="例如：積水到膝蓋，車子過不去" value={description} onChange={e=>setDescription(e.target.value)}/>
+            </label>
+            </>}
+            {editingContact ? contactFields : <details className="c-extra" open={contactOpen || !emailOk} onToggle={e => setContactOpen(e.currentTarget.open)}>
+              <summary>留下聯絡方式{emailOn ? "或接收進度通知" : ""}（選填）<Icon name="down"/></summary>
+              {contactFields}
+            </details>}
+            {platform.reporter_roles.length > 1 && <label className="c-field">通報身分<select value={role} onChange={e=>setRole(e.target.value)}>
+              {platform.reporter_roles.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}
+            </select></label>}
+          </>}
+          {step === 3 && <>
+            <p className="c-lead">往下看完，再按「{confirmed ? "確認送出補充資料" : "確認送出"}」。</p>
+            {viewRow("災情類別",categoryName,0)}
+            {viewRow("發生地點",<>{point && (geo === "ok" ? "已用手機定位" : "已在地圖上標記")}{point && address.trim() ? " · " : ""}{address.trim() || (!point ? "尚未提供" : "")}</>,1)}
+            {!hasPlace && <div className="c-notice">沒填地點，承辦人員可能找不到現場。可以按「修改」補上地標，或直接送出。</div>}
+            {selected && <p className="c-point">補充同一災點　{selected.town} {selected.category_label} · {fmtAgo(selected.last_reported_at)}</p>}
+            {viewRow("照片和說明",<>{files.length ? `${files.length} 張照片` : "沒有照片"}{description.trim() && <span className="block whitespace-pre-wrap">{description.trim()}</span>}</>,2)}
+            {previews.length > 0 && <div className="c-images">{previews.map((p,i)=>
+              // eslint-disable-next-line @next/next/no-img-element
+              <img key={p.url} src={p.url} alt={`即將公開的照片 ${i+1}`}/>
+            )}</div>}
+            {viewRow("聯絡方式",[name.trim(),phone.trim(),email.trim()].filter(Boolean).join(" · ") || "未留下資料",2)}
+            {!emailOk && <p className="c-notice" role="alert">請按「修改」確認電子信箱，或取消勾選通知。</p>}
+            {emailOn && <p>電子郵件通知　{subscribed ? "已勾選" : "不寄送"}</p>}
+            {role !== "citizen" && <p>通報身分　{platform.reporter_roles.find(r=>r.key===role)?.label}</p>}
+          </>}
+          {step === 2 && !hasPlace && !editField && <div className="c-notice">您還沒填地點，承辦人員可能找不到現場。可以按「上一步」補上地標，也可以直接送出。</div>}
+          {step >= 2 && error && <div id="send-error" role="alert" className="c-notice">{error}</div>}
+          {step === 2 && !editField && <button type="button" className="c-action c-wide mt-5" disabled={!canMove} onClick={() => go(REVIEW_STEP)}>送出前先看一遍（可略過）</button>}
+        </section>
+        <div className={step === 3 ? "c-dock c-final" : "c-dock"}>
+          <div className="c-dock-inner">
+            {step === 0 && <div className="c-picked-label" role="status">{categoryName ? `已選擇「${categoryName}」` : "請先選一種災情"}</div>}
+            {step > 0 && <button type="button" className="c-action c-previous" disabled={submitting} onClick={()=>{ setEditField(""); go(step-1); }}><Icon name="back" size={20}/>上一步</button>}
+            <button type="button" disabled={!canMove}
+              className={`c-action c-proceed ${step === REVIEW_STEP || (step === 2 && !editField) ? "c-primary" : "c-green"}`}
+              onClick={e => { if (e.detail === 1 || e.detail === 0) proceed(); }}>
+              {submitting ? "送出中…" : checking ? "比對附近災情中…" : geo === "locating" ? "定位中…" : step >= 2 && !emailOk ? "請確認信箱" : checkNearby ? `先看附近 ${matches.length} 筆通報`
+                : step === 1 && reviewedNear && !confirmed && matches.length ? "繼續通報"
+                : editField && step < 3 ? "回到確認頁" : nextCaption(step, hasPlace, extras, Boolean(confirmed))}
+              {(step < 2 || (step === 2 && editField)) && <Icon name="right" size={22}/>}
+            </button>
+          </div>
+        </div>
+      </>}
+  </PortalShell>;
 }

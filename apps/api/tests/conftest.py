@@ -19,6 +19,7 @@ if os.environ.get("ENVIRONMENT", "").strip().lower() not in ("development", "tes
     os.environ["ENVIRONMENT"] = "test"
 os.environ.setdefault("MEDIA_ROOT", os.path.join(tempfile.gettempdir(), "aidflow-test-media"))
 os.environ.setdefault("DEMO_MODE", "true")
+os.environ["PUBLIC_DEPLOYMENT"] = "false"
 os.environ["AUTH_REQUIRED"] = "false"
 os.environ["RATE_LIMIT_ENABLED"] = "false"
 # tests are offline and never bootstrap an administrator: every upstream
@@ -26,7 +27,7 @@ os.environ["RATE_LIMIT_ENABLED"] = "false"
 # has real ones exported
 for _unset in (
     "INITIAL_ADMIN_PASSWORD", "CWA_API_KEY", "NCDR_CAP_FEED_URL", "TDX_CLIENT_ID", "TDX_CLIENT_SECRET",
-    "LINE_CHANNEL_ACCESS_TOKEN", "LINE_CHANNEL_SECRET", "SMTP_HOST", "EMIC_SUBMIT_URL",
+    "LINE_CHANNEL_ACCESS_TOKEN", "LINE_CHANNEL_SECRET", "SMTP_HOST", "RESEND_API_KEY", "EMIC_SUBMIT_URL",
 ):
     os.environ[_unset] = str()
 
@@ -149,3 +150,21 @@ def stub_network(monkeypatch):
         lambda: nantou_open_data.map_fire_stations(nantou_open_data.SAMPLE_FIRE_STATIONS),
     )
     yield
+
+
+@pytest.fixture()
+def helper_submission():
+    """Build fresh multipart data for each request (also used from concurrent clients)."""
+    import io
+    from PIL import Image
+
+    def build(after, *, before=None):
+        if before is None:
+            out = io.BytesIO()
+            Image.new("RGB", (12, 8), "orange").save(out, "PNG")
+            before = out.getvalue()
+        return {
+            "data": {"helper_name": "熱心鄰居", "helper_contact": "0912345000"},
+            "files": [("before", ("before.png", before, "image/png")), *after],
+        }
+    return build

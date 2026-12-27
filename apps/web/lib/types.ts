@@ -1,7 +1,7 @@
 // API types mirroring the AidFlow backend (apps/api/app/schemas).
 
 export type Severity = "low" | "medium" | "high" | "critical";
-export type Phase = "pending" | "active" | "community" | "done" | "dismissed";
+export type Phase = "pending" | "active" | "community" | "done" | "dismissed" | "merged";
 export type CaseStatus =
   | "pending_review"
   | "reported_emic"
@@ -9,7 +9,7 @@ export type CaseStatus =
   | "community_open"
   | "community_submitted"
   | "closed"
-  | "dismissed";
+  | "dismissed" | "merged";
 export type CaseTrack = "emic" | "community";
 
 export interface ReportCategory {
@@ -144,6 +144,7 @@ export interface PublicCase {
 }
 
 export interface CaseItem extends PublicCase {
+  merged_into_id: string | null;
   platform_id: string;
   cluster_id: string | null;
   reviewed_by: string | null;
@@ -252,6 +253,9 @@ export interface ReportInternal {
 }
 
 export interface CaseEventItem {
+  helper_name: string | null;
+  helper_contact: string | null;
+  evidence_ids: string[];
   id: string;
   event_type: string;
   label: string;
@@ -265,7 +269,19 @@ export interface CaseEventItem {
   created_at: string;
 }
 
+export interface NearbyReport {
+  cluster_id: string;
+  case_id: string | null;
+  category_label: string;
+  town: string | null;
+  status_label: string;
+  last_reported_at: string;
+  photos: string[];
+}
+
 export interface NearbyCase {
+  similar: boolean;
+  minutes_apart: number;
   id: string;
   case_number: string;
   title: string;
@@ -300,6 +316,7 @@ export interface CaseActionResponse {
 }
 
 export interface SubmitReportPayload {
+  confirmed_cluster_id?: string | null;
   category: string;
   description?: string | null;
   severity?: Severity | null;

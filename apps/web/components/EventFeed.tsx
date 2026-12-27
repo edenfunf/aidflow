@@ -28,6 +28,7 @@ const FEED_LABEL: Record<string, string> = {
   "case.emic_submit_failed": "EMIC 自動上報失敗",
   "case.emic_submission_orphaned": "EMIC 已收件但未完成上報",
   "report.rejected": "回報排除",
+  "report.located": "承辦補上位置",
   "photo.uploaded": "照片上傳",
   "photo.removed": "照片移除",
   "platform.created": "平台建立",

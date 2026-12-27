@@ -50,6 +50,9 @@ jobs:
       - name: Install dependencies
         run: pip install -r apps/api/requirements-dev.txt
 
+      - name: Check API contract
+        run: python scripts/check_contract.py
+
       - name: Run migrations
         working-directory: apps/api
         run: alembic upgrade head
@@ -100,7 +103,7 @@ jobs:
           cache-dependency-path: apps/web/package-lock.json
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Type-check
         run: npx tsc --noEmit

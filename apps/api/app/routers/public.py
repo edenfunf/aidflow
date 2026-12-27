@@ -5,6 +5,7 @@ request guard in ``app.core.http_edge`` has already refused oversized bodies
 and uploads without a token before anything here runs."""
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -25,7 +26,7 @@ from fastapi import (
 )
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse
-from pydantic import Field
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -34,11 +35,15 @@ from app.core.config import settings
 from app.core.http_edge import MAX_COMMUNITY_PHOTOS
 from app.db.database import get_db
 from app.db.models import IncidentCase, Platform, Report, ReportPhoto
-from app.domain.case_states import CaseStatus
+from app.domain.case_states import CaseStatus, OPEN_STATUSES, public_label
+from app.domain.categories import category_label
 from app.schemas.base import RequestModel
 from app.schemas.case import CommunitySubmitResponse, PublicCaseDetail, PublicCaseListResponse
 from app.schemas.feature import LayerResponse, LayerStatusResponse, MapFeatureCollection
+from app.schemas.platform import PublicPlatform, PublicPlatformList
 from app.schemas.report import (
+    NearbyRequest,
+    NearbyResponse,
     PhotoItem,
     PublicReportListResponse,
     ReportCreate,
@@ -82,7 +87,6 @@ async def _throttle_reads(request: Request) -> None:
 router = APIRouter(prefix="/v1/public", tags=["public"], dependencies=[Depends(_throttle_reads)])
 
 _MAX_PHOTOS_PER_REPORT = 5
-_FINISHED = (CaseStatus.closed.value, CaseStatus.dismissed.value)
 # free-text filters are compared with stored keys / names: none is longer than this
 _FILTER = 60
 _JSON = "application/json"
@@ -128,13 +132,13 @@ def _public_layer_view(item: dict) -> dict:
     return {**item, "detail": _PUBLIC_LAYER_DETAIL.get(str(item.get("status")))}
 
 
-@router.get("/platforms", summary="List published platforms")
+@router.get("/platforms", response_model=PublicPlatformList, summary="List published platforms")
 def list_platforms(db: Session = Depends(get_db)) -> dict:
     rows, total = platform_service.list_platforms(db, status="published", limit=100)
     return {"items": [platform_service.public_config(p) for p in rows], "total": total}
 
 
-@router.get("/platforms/{slug}", summary="Public platform configuration")
+@router.get("/platforms/{slug}", response_model=PublicPlatform, summary="Public platform configuration")
 def get_platform(slug: str, db: Session = Depends(get_db)) -> dict:
     return platform_service.public_config(_platform(db, slug))
 
@@ -196,7 +200,9 @@ def list_cases(
 def get_case(slug: str, case_id: uuid.UUID, db: Session = Depends(get_db)) -> PublicCaseDetail:
     platform = _platform(db, slug)
     case = case_service.get_case(db, case_id)
-    if case is None or case.platform_id != platform.id or case.status == CaseStatus.dismissed.value:
+    if case and case.platform_id == platform.id and case.merged_into_id:
+        case = case_service.get_case(db, case.merged_into_id)
+    if case is None or case.platform_id != platform.id or case.status in ("dismissed", "merged"):
         raise HTTPException(status_code=404, detail="Case not found")
     events = case_service.timeline(db, case.id, public_only=True)
     reports = case_service.reports_of(db, case.id)
@@ -221,14 +227,19 @@ def community_report(
     slug: str,
     case_id: uuid.UUID,
     request: Request,
-    files: list[UploadFile] = File(..., description="處理完成照片，1–3 張"),
+    before: UploadFile = File(..., description="處理前照片"),
+    files: list[UploadFile] = File(..., description="處理後照片，1–2 張"),
     note: str | None = Form(default=None, max_length=500),
-    helper_name: str | None = Form(default=None, max_length=60),
+    helper_name: str = Form(..., max_length=60),
+    helper_contact: str = Form(..., max_length=30),
     db: Session = Depends(get_db),
 ) -> CommunitySubmitResponse:
     # already counted by the request guard, before the upload was read
     ratelimit.enforce(request, "community", settings.RATE_LIMIT_REPORTS_PER_MINUTE)
     note, helper_name = _clean_text(note), _clean_text(helper_name)
+    phone = re.sub(r"[ ()-]", "", _clean_text(helper_contact) or "")
+    if not helper_name or not re.fullmatch(r"(?:0|\+886)[0-9]{8,9}", phone):
+        raise HTTPException(status_code=422, detail="請填寫協助者姓名和有效的聯絡電話")
     platform = _platform(db, slug)
     case = case_service.get_case(db, case_id)
     if case is None or case.platform_id != platform.id:
@@ -239,15 +250,17 @@ def community_report(
     photos = [f for f in files if f is not None]
     if not photos:
         raise HTTPException(status_code=422, detail="請至少上傳 1 張處理完成照片")
-    if len(photos) > MAX_COMMUNITY_PHOTOS:
-        raise HTTPException(status_code=422, detail=f"最多上傳 {MAX_COMMUNITY_PHOTOS} 張處理完成照片")
+    if len(photos) + 1 > MAX_COMMUNITY_PHOTOS:
+        raise HTTPException(status_code=422, detail=f"最多上傳 {MAX_COMMUNITY_PHOTOS - 1} 張處理後照片")
     platform_id = platform.id
     # Validate every photo before anything is stored. Decoding is slow: the
     # database connection goes back to the pool first (rollback), so a burst of
     # uploads cannot use the pool up, and no row is locked meanwhile.
     db.rollback()
     try:
-        blobs = media_service.prepare_uploads(photos)
+        blobs = media_service.prepare_uploads([before, *photos])
+        if any(blob[0] == blobs[0][0] for blob in blobs[1:]):
+            raise HTTPException(status_code=422, detail="處理前後請分別提供不同的照片")
     except _MEDIA_ERRORS as exc:
         raise _media_error(exc)
     platform = _platform(db, slug)  # still published
@@ -264,20 +277,28 @@ def community_report(
         db.rollback()
         raise closed
     previous = case.status
+    paths = []
+    ids = []
     try:
-        case_service.community_submit(db, case, note=note, helper_name=helper_name, photo_count=len(blobs))
-    except CaseActionError as exc:
+        for i, blob in enumerate(blobs):
+            photo = media_service.save_photo(
+                db, platform_id=platform_id, photo=blob, case=case, commit=False, public=False,
+                kind="before" if i == 0 else "after", source="citizen",
+                caption="民眾協助處理前" if i == 0 else "民眾協助處理後",
+            )
+            paths.append(media_service.path_for(photo))
+            ids.append(str(photo.id))
+        case_service.community_submit(db, case, note=note, helper_name=helper_name,
+                                      helper_contact=phone, evidence_ids=ids)
+        db.commit()
+    except Exception:
         db.rollback()
-        raise HTTPException(status_code=409, detail=exc.message)
-    db.commit()
-    for blob in blobs:
-        # already validated and re-encoded: nothing here can be refused any more
-        media_service.save_photo(db, platform_id=platform_id, photo=blob, case=case,
-                                 kind="after", source="citizen", caption="民眾協助處理完成")
+        media_service.remove_files(paths)
+        raise
     db.refresh(case)
     case_service.after_commit(db, platform, case, previous_status=previous)
     return CommunitySubmitResponse(case=presenters.public_case(case), photos=len(blobs),
-                                   message="感謝您協助處理！承辦人員確認照片後會結案，並將此災情自地圖撤除。")
+                                   message="已收到協助紀錄，由承辦人員審核聯絡資料及處理前後照片。")
 
 
 @router.get("/platforms/{slug}/reports", response_model=PublicReportListResponse, summary="Recent reports (de-identified)")
@@ -291,17 +312,43 @@ def list_reports(
     platform = _platform(db, slug)
 
     def build() -> bytes:
-        rows, total = report_service.list_reports(db, platform.id, category=category, town=town, limit=limit)
-        finished = set(db.scalars(select(IncidentCase.id).where(IncidentCase.platform_id == platform.id,
-                                                                 IncidentCase.status.in_(_FINISHED))).all())
-        items = [privacy_service.public_report_properties(r) for r in rows
-                 if r.status != "rejected" and r.case_id not in finished]
+        rows, total = report_service.list_reports(
+            db, platform.id, category=category, town=town, limit=limit, public_only=True,
+        )
+        items = [privacy_service.public_report_properties(r) for r in rows]
         return PublicReportListResponse(items=items, total=total).model_dump_json(by_alias=True).encode("utf-8")
 
     # the list every open page polls; filtered variants are not cached (their
     # key would be caller-chosen text)
     body = build() if category or town else publiccache.get_or_build(("reports", platform.id, limit), build)
     return Response(content=body, media_type=_JSON)
+
+
+@router.post("/platforms/{slug}/nearby", response_model=NearbyResponse, summary="以概略位置查詢鄰近相似災情")
+def nearby(slug: str, payload: NearbyRequest, request: Request, db: Session = Depends(get_db)) -> dict:
+    # POST keeps a citizen's position out of URLs and request logs.
+    ratelimit.enforce(request, "public_get", settings.RATE_LIMIT_PUBLIC_GET_PER_MINUTE)
+    platform = _platform(db, slug)
+    items = []
+    clusters = cluster_service.suggested_clusters(db, platform.id, payload.lat, payload.lon, payload.category)
+    case_ids = [c.case_id for c in clusters if c.case_id]
+    statuses = dict(db.execute(select(IncidentCase.id, IncidentCase.status).where(
+        IncidentCase.platform_id == platform.id, IncidentCase.id.in_(case_ids),
+        IncidentCase.status.in_([s.value for s in OPEN_STATUSES]), IncidentCase.merged_into_id.is_(None),
+    )).all()) if case_ids else {}
+    photos = media_service.nearby_photo_urls(db, platform.id, [c.id for c in clusters])
+    for cluster in clusters:
+        if cluster.case_id and cluster.case_id not in statuses:
+            continue
+        items.append({
+            "cluster_id": cluster.id, "case_id": cluster.case_id,
+            "category_label": category_label(cluster.category),
+            "town": privacy_service.public_town(cluster.town),
+            "status_label": public_label(statuses[cluster.case_id]) if cluster.case_id else "已受理",
+            "last_reported_at": cluster.last_reported_at,
+            "photos": photos.get(cluster.id, []),
+        })
+    return {"items": items, "radius_m": cluster_service.SUGGESTION_RADIUS_M}
 
 
 @router.post(
@@ -323,10 +370,21 @@ def submit_report(
     if not ratelimit.check_key("reports_platform", str(platform.id), settings.RATE_LIMIT_REPORTS_PLATFORM_PER_MINUTE):
         raise HTTPException(status_code=429, detail="目前通報量過大，請稍候一分鐘再試；危及生命請撥打 119",
                             headers={"Retry-After": "60"})
+    device = privacy_service.reporter_key(None, payload.client_key or x_client_key)
+    if device:
+        key = f"{platform.id}:{device}"
+        spot = privacy_service.public_coords(payload.lat, payload.lon)
+        if not (ratelimit.check_key("report_device", key, 5)
+                and ratelimit.check_key("report_repeat", f"{key}:{payload.category}:{spot}", 2)):
+            raise HTTPException(status_code=429, detail="這台裝置已多次通報，請稍候一分鐘再試。危及生命請撥 119。",
+                                headers={"Retry-After": "60"})
     try:
         report, cluster, case = report_service.create_report(
             db, platform, payload, client_key=payload.client_key or x_client_key, source="web"
         )
+    except cluster_service.StaleMatchError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=exc.message)
     except PlatformNotAcceptingError:
         raise HTTPException(status_code=400, detail="此平台已封存，不再接受通報")
     except InvalidCategoryError as exc:
@@ -337,17 +395,13 @@ def submit_report(
     if case is None and report.case_id:
         existing = case_service.get_case(db, report.case_id)
         case_number = existing.case_number if existing else None
-    if case is not None:
-        msg = (f"同一地點已有 {cluster.unique_reporter_count if cluster else policy.required_unique_reporters} 位民眾回報，"
-               f"已成案（{case.case_number}），由承辦人員審核處理方式。")
-    elif report.case_id:
-        msg = f"此地點已成案（{case_number}），您的回報已併入該案件。"
-    elif cluster is not None:
-        remaining = max(policy.required_unique_reporters - cluster.unique_reporter_count, 0)
-        msg = ("通報已收到，承辦人員可於後台查看。"
-               + (f"同一地點再有 {remaining} 位民眾回報會自動成案。" if remaining else ""))
-    else:
-        msg = "通報已收到（未提供位置，承辦人員將另行確認）。"
+    msg = "通報成功、系統已受理並將由專人檢視。"
+    if payload.confirmed_cluster_id:
+        msg += "已加入您確認的鄰近通報。"
+    elif report.case_id and not case:
+        msg += "已併入現有案件。"
+    elif cluster is None:
+        msg += "未提供位置，將另行確認。"
     # what the reporter is told: no promise of an e-mail this installation cannot send
     by_email = bool(report.notify_opt_in and mailer.is_configured())
     if by_email:
@@ -427,7 +481,12 @@ class UnsubscribeRequest(RequestModel):
     token: str = Field(..., min_length=10, max_length=100)
 
 
-@router.post("/unsubscribe", summary="取消案件進度通知（信件中的連結）")
+class UnsubscribeResponse(BaseModel):
+    ok: bool
+    message: str
+
+
+@router.post("/unsubscribe", response_model=UnsubscribeResponse, summary="取消案件進度通知（信件中的連結）")
 def unsubscribe(
     request: Request,
     payload: UnsubscribeRequest | None = Body(default=None),

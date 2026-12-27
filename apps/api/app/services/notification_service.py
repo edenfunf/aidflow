@@ -12,7 +12,7 @@ Rules: call these only *after* the business transaction has committed; they
 never raise. Every attempt is written to ``notification_logs`` (recipient
 masked). Unconfigured channels are logged as ``simulated`` — nothing is sent
 and nothing pretends it was. Real sends run on a short-lived worker thread so a
-slow SMTP server cannot hold up the citizen's request.
+slow mail server cannot hold up the citizen's request.
 """
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ def _web() -> str:
 def _safe_detail(detail: str | None) -> str | None:
     """The log is readable by every console role and its recipient column is
     masked on purpose — so no e-mail address may come in through the free-text
-    reason either (an SMTP server's refusal quotes the address)."""
+    reason either (a mail server's refusal can quote the address)."""
     from app.services.privacy_service import redact_emails
 
     return redact_emails(detail or "")[:500] or None
@@ -149,7 +149,7 @@ def _deliver(job: dict) -> str:
         _log(job, "skipped", "此收件位址的通知信已達上限（每小時／每日），本次未寄出")
         return "skipped"
     if not configured:
-        why = "LINE_CHANNEL_ACCESS_TOKEN 未設定" if job["channel"] == "line" else "SMTP_HOST 未設定"
+        why = "LINE_CHANNEL_ACCESS_TOKEN 未設定" if job["channel"] == "line" else "未設定寄信方式（RESEND_API_KEY 或 SMTP_HOST）"
         _log(job, "simulated", f"{why}；未實際送出")
         return "simulated"
     threading.Thread(target=_send, args=(job,), daemon=True, name=f"notify-{job['kind']}").start()
@@ -292,19 +292,21 @@ def staff_test(platform: Platform, actor: str) -> dict:
 
 # ── reporters (e-mail) ────────────────────────────────────────────────────
 def _reporter_message(platform: Platform, case: IncidentCase, report: Report, *,
-                      reopened: bool = False) -> tuple[str, str]:
+                      reopened: bool = False, merged: bool = False) -> tuple[str, str]:
     """``reopened``: the case was sent back to the review gate (退回審核), so the
     reporter — who may just have been told it was closed — is not told it is new."""
+    from app.services.privacy_service import public_text
+
     label = public_label(case.status)
     subject = f"【{platform.name}】您通報的災情：{label}"
     detail = "此案件已由承辦人員退回重新審核，處理方式確認後會再通知您。" if reopened else {
         "pending_review": "您的通報已成案，承辦人員正在審核處理方式。",
         "reported_emic": "承辦人員已將此災情上報內政部消防署 EMIC 系統，由權責單位處理。",
-        "emic_processing": "權責單位正在處理此災情。" + (f"（EMIC 狀態：{case.emic_status}）" if case.emic_status else ""),
-        "community_open": "此災情經審核為小型災情，已開放民眾協助處理；若您已處理完成，可於案件頁上傳照片回報。",
+        "emic_processing": "權責單位正在處理此災情。" + (f"（EMIC 狀態：{public_text(case.emic_status)}）" if case.emic_status else ""),
+        "community_open": "此災情已開放民眾協助。請在案件頁提供聯絡資料及處理前後照片，由承辦人員審核。",
         "community_submitted": "已有民眾回報處理完成，等待承辦人員確認。",
         "closed": "此災情已處理完成並結案，感謝您的通報。",
-        "dismissed": "此通報經承辦人員審核，判定為重複或不需處理的通報。",
+        "dismissed": "此通報經承辦人員審核，判定為不需處理的通報。",
     }.get(case.status, label)
     lines = [
         "您好：",
@@ -313,8 +315,10 @@ def _reporter_message(platform: Platform, case: IncidentCase, report: Report, *,
         f"目前狀態：{label}",
         detail,
     ]
+    if merged:
+        lines.insert(3, f"相近通報已併案，後續進度統一以主案 {case.case_number} 通知。")
     if case.public_summary and not reopened:  # the summary still describes the round that was undone
-        lines.append(f"最新進度：{case.public_summary}")
+        lines.append(f"最新進度：{public_text(case.public_summary)}")
     if case.status != "dismissed":
         lines += ["", f"查看處理進度：{_web()}/p/{platform.slug}/cases/{case.id}"]
     lines += [
@@ -348,7 +352,7 @@ def notify_reporter(platform: Platform, case: IncidentCase, report: Report, db: 
                      "report_id": report.id})
 
 
-def notify_reporters(db: Session, platform: Platform, case: IncidentCase, *, reopened: bool = False) -> int:
+def notify_reporters(db: Session, platform: Platform, case: IncidentCase, *, reopened: bool = False, merged: bool = False) -> int:
     """E-mail every subscribed reporter of ``case`` about its current status.
     Returns how many were attempted."""
     if case.status not in _REPORTER_MILESTONES:
@@ -363,7 +367,7 @@ def notify_reporters(db: Session, platform: Platform, case: IncidentCase, *, reo
         if not email or email in seen:
             continue
         seen.add(email)
-        subject, body = _reporter_message(platform, case, r, reopened=reopened)
+        subject, body = _reporter_message(platform, case, r, reopened=reopened, merged=merged)
         _deliver({"channel": "email", "kind": "case_progress", "to": email, "masked": mask_email(email),
                   "subject": subject, "text": body, "platform_id": platform.id, "case_id": case.id,
                   "report_id": r.id})
@@ -378,6 +382,16 @@ def unsubscribe(db: Session, token: str) -> Report | None:
     if report is None:
         return None
     report.notify_opt_in = False
+    # After a merge a single recipient may have subscribed through several
+    # reports. An unsubscribe link is scoped to this address and this case.
+    if report.case_id and report.reporter_email:
+        email = report.reporter_email.strip().lower()
+        others = db.scalars(select(Report).where(
+            Report.case_id == report.case_id, Report.notify_opt_in.is_(True)
+        ))
+        for other in others:
+            if (other.reporter_email or "").strip().lower() == email:
+                other.notify_opt_in = False
     db.commit()
     return report
 

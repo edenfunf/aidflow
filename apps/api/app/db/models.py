@@ -229,6 +229,9 @@ class IncidentCase(Base):
     cluster_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("report_clusters.id", ondelete="SET NULL"), nullable=True
     )
+    merged_into_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("incident_cases.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     # human-readable, unique within the platform (e.g. NT-20260821-0007)
     case_number: Mapped[str] = mapped_column(Text, nullable=False)
     title: Mapped[str] = mapped_column(Text, nullable=False)
@@ -358,6 +361,9 @@ class CaseEvent(Base):
     event_type: Mapped[str] = mapped_column(Text, nullable=False)
     from_status: Mapped[str | None] = mapped_column(Text, nullable=True)
     to_status: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Encrypted separately from the public timeline and outbox payload.
+    helper_name: Mapped[str | None] = mapped_column(EncryptedText, nullable=True)
+    helper_contact: Mapped[str | None] = mapped_column(EncryptedText, nullable=True)
     # system | citizen | operator
     actor_role: Mapped[str] = mapped_column(Text, nullable=False, default="system", server_default="system")
     actor_name: Mapped[str | None] = mapped_column(Text, nullable=True)

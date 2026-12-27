@@ -23,6 +23,30 @@ from app.utils import ratelimit
 router = APIRouter(prefix="/v1", tags=["auth"])
 
 
+class AccountProfile(BaseModel):
+    kind: str
+    id: uuid.UUID | None
+    username: str | None
+    display_name: str
+    role: str | None
+    role_label: str
+    permissions: list[str]
+    must_change_password: bool
+
+
+class SessionToken(BaseModel):
+    token: str
+    expires_at: datetime
+
+
+class LoginResponse(SessionToken):
+    user: AccountProfile
+
+
+class LogoutResponse(BaseModel):
+    ok: bool
+
+
 class LoginRequest(RequestModel):
     username: str = Field(..., min_length=1, max_length=64)
     password: str = Field(..., min_length=1, max_length=200)
@@ -72,7 +96,7 @@ def _user_item(u: User) -> UserItem:
                     created_at=u.created_at)
 
 
-@router.post("/auth/login", summary="登入（取得權杖）")
+@router.post("/auth/login", response_model=LoginResponse, summary="登入（取得權杖）")
 def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)) -> dict:
     ratelimit.enforce(request, "login", settings.RATE_LIMIT_LOGIN_PER_MINUTE)
     try:
@@ -86,19 +110,19 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
     return {"token": token, "expires_at": exp.isoformat(), "user": principal.to_dict()}
 
 
-@router.get("/auth/me", summary="目前登入者與權限")
+@router.get("/auth/me", response_model=AccountProfile, summary="目前登入者與權限")
 def me(principal: Principal = Depends(get_principal)) -> dict:
     return principal.to_dict()
 
 
-@router.post("/auth/logout", summary="登出（寫入稽核紀錄）")
+@router.post("/auth/logout", response_model=LogoutResponse, summary="登出（寫入稽核紀錄）")
 def logout(request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)) -> dict:
     if principal.user is not None:
         auth_service.logout(db, principal.user, ip=client_ip(request))
     return {"ok": True}
 
 
-@router.post("/auth/password", summary="變更自己的密碼")
+@router.post("/auth/password", response_model=SessionToken, summary="變更自己的密碼")
 def change_password(payload: PasswordChangeRequest, request: Request, principal: Principal = Depends(get_principal),
                     db: Session = Depends(get_db)) -> dict:
     # same per-address limit as login: this endpoint also tests a password

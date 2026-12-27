@@ -15,6 +15,33 @@ Severity = Literal["low", "medium", "high", "critical"]
 _EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
 
 
+class NearbyRequest(RequestModel):
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    category: str = Field(min_length=1, max_length=40)
+
+
+class LocateRequest(RequestModel):
+    """The position an officer found out for a report sent without one."""
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+
+
+class NearbyItem(BaseModel):
+    cluster_id: uuid.UUID
+    case_id: uuid.UUID | None
+    category_label: str
+    town: str | None
+    status_label: str
+    last_reported_at: datetime
+    photos: list[str] = Field(max_length=3)
+
+
+class NearbyResponse(BaseModel):
+    items: list[NearbyItem] = Field(max_length=5)
+    radius_m: int
+
+
 class ReportCreate(RequestModel):
     """Citizen report. lat/lon are optional but must come together; reports
     without coordinates are stored but never clustered."""
@@ -31,6 +58,7 @@ class ReportCreate(RequestModel):
     reporter_contact: str | None = Field(default=None, max_length=100, description="電話（選填）。PII，僅內部")
     reporter_email: str | None = Field(default=None, max_length=254, description="Email（選填，接收進度通知用）。PII，僅內部")
     notify_opt_in: bool = Field(default=False, description="是否接收案件處理進度通知（需填 Email）")
+    confirmed_cluster_id: uuid.UUID | None = Field(default=None, description="民眾確認為同一災點")
     client_key: str | None = Field(
         default=None, max_length=128,
         description="前端產生的裝置識別，用於計算不同回報者；只儲存雜湊",
@@ -57,11 +85,14 @@ class ReportCreate(RequestModel):
     def _coords_paired(self) -> ReportCreate:
         if (self.lat is None) != (self.lon is None):
             raise ValueError("lat and lon must be provided together")
+        if self.confirmed_cluster_id and self.lat is None:
+            raise ValueError("確認鄰近通報須提供災害位置")
         if self.notify_opt_in and not self.reporter_email:
             raise ValueError("接收進度通知需填寫 Email")
         return self
 
     model_config = {
+        "extra": "forbid",
         "json_schema_extra": {
             "example": {
                 "category": "road_collapse",

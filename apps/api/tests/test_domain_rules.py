@@ -52,15 +52,15 @@ def test_community_reject_and_escalation_paths():
     assert can_transition("community_submitted", "community_open")  # 退回
     # 退回審核: every reviewed status, closed included, can go back to the review gate
     for s in CaseStatus:
-        assert can_transition(s, "pending_review") == (s is not CaseStatus.pending_review), s
-    assert REOPENABLE_STATUSES == frozenset(CaseStatus) - {CaseStatus.pending_review}
+        assert can_transition(s, "pending_review") == (s not in {CaseStatus.pending_review, CaseStatus.merged}), s
+    assert REOPENABLE_STATUSES == frozenset(CaseStatus) - {CaseStatus.pending_review, CaseStatus.merged}
     assert next_statuses("pending_review") == ["reported_emic", "community_open", "dismissed"]
     assert next_statuses("closed") == ["pending_review"] and next_statuses("dismissed") == ["pending_review"]
 
 
 def test_phase_and_track_mapping_covers_every_status():
     for s in CaseStatus:
-        assert phase_of(s) in {"pending", "active", "community", "done", "dismissed"}
+        assert phase_of(s) in {"pending", "active", "community", "done", "dismissed", "merged"}
     assert track_of("reported_emic") == "emic" and track_of("community_submitted") == "community"
     assert track_of("pending_review") is None
 

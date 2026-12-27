@@ -199,9 +199,11 @@ def _apply_flow(db: Session, platform: Platform, case, flow: list[tuple], now: d
         elif kind == "update":
             case_service.add_update(db, case, note=step[1], public=True, actor_name="現場回報", at=at)
         elif kind == "community_done":
-            case_service.community_submit(db, case, note=step[1], at=at)
+            # Historical demo events have no real helper or uploaded evidence.
+            case_service.transition(db, case, "community_submitted", actor_role="citizen", note=step[1], at=at)
         elif kind == "confirm":
-            case_service.community_confirm(db, case, approve=step[1], actor_name=OFFICER, at=at)
+            case_service.transition(db, case, "closed" if step[1] else "community_open",
+                                    actor_name=OFFICER, note="示範審核紀錄", at=at)
         db.commit()
 
 

@@ -40,7 +40,7 @@ from app.domain.case_states import (
     public_label,
     track_of,
 )
-from app.domain.categories import SEVERITIES, category_label, severity_rank
+from app.domain.categories import SEVERITIES, are_similar, category_label, max_severity, severity_rank
 from app.services import notification_service, outbox_service, privacy_service
 from app.utils.logsafe import error_trace
 
@@ -414,11 +414,11 @@ def review(
                               submission=emic_submission)
     if decision == "community":
         transition(db, case, CaseStatus.community_open.value, actor_name=actor_name, at=at,
-                   note=note or "經審核為小型災情，開放民眾協助處理；處理完成請上傳照片回報")
+                   note=note or "經審核為小型災情，開放民眾協助處理。請提供聯絡資料及處理前後照片，送交承辦人員確認。")
         return {"decision": decision}
     if decision == "dismiss":
         transition(db, case, CaseStatus.dismissed.value, actor_name=actor_name, at=at,
-                   note=note or "經審核判定不成案（誤報或重複）")
+                   note=note or "經審核判定為誤報，不成案")
         return {"decision": decision}
     raise CaseActionError("未知的審核決定")
 
@@ -593,19 +593,23 @@ def community_submit(
     case: IncidentCase,
     *,
     note: str | None,
-    helper_name: str | None = None,
-    photo_count: int = 0,
+    helper_name: str,
+    helper_contact: str,
+    evidence_ids: list[str],
     at: datetime | None = None,
 ) -> CaseEvent:
     """A citizen reports a 民間可處理 case as handled (photos already saved)."""
     if case.status != CaseStatus.community_open.value:
         raise CaseActionError("此案件目前不開放民眾回報處理")
     clean = privacy_service.redact_text((note or "").strip()) or None
-    return transition(
+    event = transition(
         db, case, CaseStatus.community_submitted.value, actor_role="citizen", actor_name=None, at=at,
         note="民眾回報已處理完成，等待承辦人員確認" + (f"：{clean}" if clean else ""),
-        payload={"photo_count": photo_count, "helper_named": bool(helper_name)},
+        payload={"photo_count": len(evidence_ids), "evidence_ids": evidence_ids},
     )
+    event.helper_name = helper_name
+    event.helper_contact = helper_contact
+    return event
 
 
 def community_confirm(
@@ -620,6 +624,19 @@ def community_confirm(
     if case.status != CaseStatus.community_submitted.value:
         raise CaseActionError("此案件沒有待確認的民眾處理回報")
     if approve:
+        from app.services import media_service
+
+        submission = db.scalar(select(CaseEvent).where(
+            CaseEvent.case_id == case.id, CaseEvent.to_status == "community_submitted"
+        ).order_by(CaseEvent.created_at.desc()).limit(1))
+        if not submission or not submission.helper_name or not submission.helper_contact:
+            raise CaseActionError("缺少協助者的聯絡資料，請退回補件")
+        ids = [uuid.UUID(i) for i in submission.payload.get("evidence_ids", [])]
+        photos = db.scalars(select(ReportPhoto).where(
+            ReportPhoto.case_id == case.id, ReportPhoto.id.in_(ids), ReportPhoto.source == "citizen"
+        ).with_for_update()).all()
+        if {p.kind for p in photos if media_service.file_for(p)} != {"before", "after"}:
+            raise CaseActionError("本次回報缺少處理前後照片，請退回補件")
         return transition(db, case, CaseStatus.closed.value, actor_name=actor_name, at=at,
                           note=note or "承辦人員確認處理完成，結案並自地圖撤除")
     return transition(db, case, CaseStatus.community_open.value, actor_name=actor_name, at=at,
@@ -649,6 +666,9 @@ def after_commit(db: Session, platform: Platform, case: IncidentCase, *, previou
     if case.status == previous_status:
         return
     try:
+        if previous_status == "merged":
+            notification_service.notify_reporters(db, platform, case, merged=True)
+            return
         if case.status == CaseStatus.pending_review.value:
             notification_service.staff_review_needed(platform, case)
         elif case.status == CaseStatus.community_submitted.value:
@@ -693,9 +713,11 @@ def list_cases(
     limit: int = 100,
     offset: int = 0,
 ) -> tuple[list[IncidentCase], int]:
-    filters = [IncidentCase.platform_id == platform_id]
+    filters = [IncidentCase.platform_id == platform_id, IncidentCase.merged_into_id.is_(None)]
     if statuses:
         filters.append(IncidentCase.status.in_(statuses))
+    if phase == "all":
+        filters.append(IncidentCase.status != CaseStatus.dismissed.value)
     if phase in _PHASES:
         filters.append(IncidentCase.status.in_([s.value for s in _PHASES[phase]]))
     if track:
@@ -727,14 +749,14 @@ def list_cases(
         q = q.order_by(IncidentCase.updated_at.desc())
     else:
         q = q.order_by(IncidentCase.created_at.desc())
-    rows = list(db.scalars(q.limit(limit).offset(offset)).all())
+    rows = list(db.scalars(q.order_by(IncidentCase.id).limit(limit).offset(offset)).all())
     return rows, int(total)
 
 
 def timeline(db: Session, case_id: uuid.UUID, *, public_only: bool) -> list[CaseEvent]:
     q = select(CaseEvent).where(CaseEvent.case_id == case_id)
     if public_only:
-        q = q.where(CaseEvent.public.is_(True))
+        q = q.where(CaseEvent.public.is_(True), CaseEvent.event_type != "threshold_reached")
     return list(db.scalars(q.order_by(CaseEvent.created_at.asc(), CaseEvent.id.asc())).all())
 
 
@@ -754,6 +776,7 @@ def nearby_cases(
         select(IncidentCase).where(
             IncidentCase.platform_id == case.platform_id,
             IncidentCase.id != case.id,
+            IncidentCase.status.in_([v.value for v in OPEN_STATUSES]),
             IncidentCase.lat.between(min_lat, max_lat),
             IncidentCase.lon.between(min_lon, max_lon),
         )
@@ -763,5 +786,53 @@ def nearby_cases(
         d = haversine_m(case.lat, case.lon, c.lat, c.lon)
         if d <= radius_m:
             out.append((c, d))
-    out.sort(key=lambda t: t[1])
+    # Group likely duplicates first, then rank by distance band and time gap.
+    out.sort(key=lambda t: (
+        not are_similar(case.category, t[0].category),
+        int(t[1] // 100), abs((t[0].created_at - case.created_at).total_seconds()), t[1], t[0].id,
+    ))
     return out[:limit]
+
+
+def merge_cases(db: Session, platform: Platform, source: IncidentCase, target: IncidentCase,
+                *, actor_name: str) -> CaseEvent:
+    """Serialize with intake and review. Keep the source timeline as a read-only alias."""
+    from app.services import cluster_service
+    from app.utils.geo import haversine_m
+
+    if source.id == target.id or source.platform_id != target.platform_id:
+        raise CaseActionError("請選擇同一平台的另一筆案件")
+    lock_case(db, source)
+    lock_case(db, target)
+    if source.status != CaseStatus.pending_review.value or source.emic_case_no:
+        raise CaseActionError("僅限未登錄 EMIC 案號的待審核案件併入其他案件")
+    if target.status not in OPEN_STATUSES or not target.cluster_id or not source.cluster_id:
+        raise CaseActionError("請選擇尚未結案的主案")
+    if haversine_m(source.lat, source.lon, target.lat, target.lon) > 2000:
+        raise CaseActionError("主案須在 2 公里內")
+    old = db.get(ReportCluster, source.cluster_id)
+    cluster = db.get(ReportCluster, target.cluster_id)
+    if old is None or cluster is None or old.id == cluster.id:
+        raise CaseActionError("案件群集資料不完整")
+    db.execute(update(Report).where(Report.case_id == source.id).values(case_id=target.id, cluster_id=cluster.id))
+    db.execute(update(ReportPhoto).where(ReportPhoto.case_id == source.id).values(case_id=target.id))
+    # Flatten existing aliases, so even the oldest progress link needs only one lookup.
+    db.execute(update(IncidentCase).where(IncidentCase.merged_into_id == source.id).values(merged_into_id=target.id))
+    old.status = "merged"
+    old.report_count = old.unique_reporter_count = 0
+    source.merged_into_id = target.id
+    source.status = CaseStatus.merged.value
+    source.reviewed_at = _now()
+    source.reviewed_by = actor_name
+    source.report_count = source.unique_reporter_count = 0
+    cluster_service.recount(db, cluster, cluster_service.policy_for(platform))
+    target.report_count = cluster.report_count
+    target.unique_reporter_count = cluster.unique_reporter_count
+    if target.status == CaseStatus.pending_review.value:
+        target.severity = max_severity([target.severity, cluster.severity])
+    _event(db, source, event_type="merged", actor_role="operator", actor_name=actor_name,
+           from_status="pending_review", to_status="merged", note=f"已併入 {target.case_number}",
+           payload={"target_id": str(target.id)}, public=False)
+    return _event(db, target, event_type="merged", actor_role="operator", actor_name=actor_name,
+                  note=f"案件 {source.case_number} 已併入本案，後續進度統一更新",
+                  payload={"source_id": str(source.id)})

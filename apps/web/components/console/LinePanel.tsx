@@ -13,13 +13,19 @@ import type { LineStatus, NotificationLogItem } from "@/lib/types";
 
 export function LineStatusBanner({ status, onOpen }: { status: LineStatus | null; onOpen: () => void }) {
   if (!status) return null;
+  if (!status.token_configured || (!status.bound && !status.webhook_enabled)) {
+    return (
+      <button type="button" className="af-btn af-btn-secondary min-h-11 w-full flex-wrap justify-between !whitespace-normal text-left" onClick={onOpen}>
+        <span>LINE 通知尚未完成系統設定</span><span className="text-[var(--focus)]">查看設定說明 →</span>
+      </button>
+    );
+  }
   if (status.bound) {
     return (
       <button type="button" onClick={onOpen} className="flex w-full items-center justify-between gap-3 rounded-md border px-4 py-2.5 text-left" style={{ borderColor: "#abefc6", background: "#ecfdf3" }}>
         <span className="flex items-center gap-2.5 text-[16px] font-medium text-[#067647]">
           <LineGlyph />
           LINE 通知已啟用：新通報會即時推播給{[status.group_bound !== false && status.group_id_masked ? "縣府群組" : null, status.users?.length ? `${status.users.length} 位個人` : null].filter(Boolean).join("與") || "承辦人員"}
-          {!status.token_configured ? <span className="text-[14px] font-normal text-[#b54708]">（尚未設定 LINE 金鑰，目前為模擬）</span> : null}
         </span>
         <span className="text-[14px] text-[#067647]">設定 →</span>
       </button>
@@ -31,10 +37,10 @@ export function LineStatusBanner({ status, onOpen }: { status: LineStatus | null
         <LineGlyph size={34} />
         <div>
           <div className="text-[17px] font-semibold text-[#93370d]">尚未綁定 LINE 通知</div>
-          <div className="text-[15px] text-[#b54708]">有民眾通報時，系統無法即時通知承辦人員。完成綁定只要 3 步驟。</div>
+          <div className="hidden text-[15px] text-[#b54708] sm:block">有民眾通報時，系統無法即時通知承辦人員。完成綁定只要 3 步驟。</div>
         </div>
       </div>
-      <button type="button" onClick={onOpen} className="af-btn af-btn-lg font-bold text-white" style={{ background: "#06c755" }}>
+      <button type="button" onClick={onOpen} className="af-btn af-btn-lg font-bold text-white" style={{ background: "#087844" }}>
         設定 LINE 通知
       </button>
     </div>
@@ -43,7 +49,7 @@ export function LineStatusBanner({ status, onOpen }: { status: LineStatus | null
 
 function LineGlyph({ size = 26 }: { size?: number }) {
   return (
-    <span className="grid flex-none place-items-center rounded-lg text-white" style={{ width: size, height: size, background: "#06c755" }} aria-hidden="true">
+    <span className="grid flex-none place-items-center rounded-lg text-white" style={{ width: size, height: size, background: "#087844" }} aria-hidden="true">
       <svg width={size * 0.62} height={size * 0.62} viewBox="0 0 24 24" fill="currentColor">
         <path d="M12 3C6.5 3 2 6.6 2 11c0 3.9 3.5 7.2 8.3 7.9.3.1.8.2.9.5.1.3.1.7 0 1l-.1.9c0 .3-.2 1 .9.5s5.9-3.5 8-6C21.4 14.3 22 12.7 22 11c0-4.4-4.5-8-10-8z" />
       </svg>
@@ -212,7 +218,7 @@ export default function LinePanel({ platformId, canManage, onChange }: { platfor
               <div className="text-[22px] font-bold text-[var(--ink)]">綁定步驟</div>
               <ol className="mt-4 space-y-6 text-[18px] leading-relaxed text-[var(--ink-2)]">
                 <li className="flex gap-4">
-                  <span className="grid h-10 w-10 flex-none place-items-center rounded-full text-[19px] font-bold text-white" style={{ background: "#06c755" }}>1</span>
+                  <span className="grid h-10 w-10 flex-none place-items-center rounded-full text-[19px] font-bold text-white" style={{ background: "#087844" }}>1</span>
                   <span>
                     把通報機器人{botLabel || "（縣府的 LINE 官方帳號）"}
                     <b>邀請進承辦人員的 LINE 群組</b>。
@@ -227,7 +233,7 @@ export default function LinePanel({ platformId, canManage, onChange }: { platfor
                   </span>
                 </li>
                 <li className="flex gap-4">
-                  <span className="grid h-10 w-10 flex-none place-items-center rounded-full text-[19px] font-bold text-white" style={{ background: "#06c755" }}>2</span>
+                  <span className="grid h-10 w-10 flex-none place-items-center rounded-full text-[19px] font-bold text-white" style={{ background: "#087844" }}>2</span>
                   <span>
                     在群組中輸入（<b>只發給個人</b>：加機器人好友後，在與機器人的一對一聊天輸入同一行）：
                     <span className="mt-3 flex flex-wrap items-center gap-3">
@@ -248,7 +254,7 @@ export default function LinePanel({ platformId, canManage, onChange }: { platfor
                   </span>
                 </li>
                 <li className="flex gap-4">
-                  <span className="grid h-10 w-10 flex-none place-items-center rounded-full text-[19px] font-bold text-white" style={{ background: "#06c755" }}>3</span>
+                  <span className="grid h-10 w-10 flex-none place-items-center rounded-full text-[19px] font-bold text-white" style={{ background: "#087844" }}>3</span>
                   <span>機器人回覆「已綁定」即完成，本頁會自動更新；再按「發送測試訊息」確認收得到。群組只能綁一個（要換群組請先按「解除群組綁定」），個人可以多位同時接收；個人輸入「取消綁定」即停止。</span>
                 </li>
               </ol>

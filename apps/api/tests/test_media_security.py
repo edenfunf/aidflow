@@ -106,7 +106,7 @@ def test_a_jpeg_magic_number_on_other_bytes_is_not_enough():
         media_service.prepare(b"\x89PNG\r\n\x1a\n" + _encoded("BMP"), "image/png")
 
 
-def test_other_formats_get_415_on_both_public_upload_routes(client, platform):
+def test_other_formats_get_415_on_both_public_upload_routes(client, platform, helper_submission):
     slug = platform["slug"]
     url, token = _new_report(client, slug)
     for fmt in ("TIFF", "GIF", "BMP"):
@@ -118,7 +118,7 @@ def test_other_formats_get_415_on_both_public_upload_routes(client, platform):
     case_id = client.post(f"/v1/public/platforms/{slug}/reports", json={**body, "client_key": uuid.uuid4().hex}).json()["case_id"]
     assert client.post(f"/v1/cases/{case_id}/review", json={"decision": "community"}).status_code == 200
     community = f"/v1/public/platforms/{slug}/cases/{case_id}/community-report"
-    resp = client.post(community, files=[("files", ("done.jpg", io.BytesIO(_encoded("TIFF")), "image/jpeg"))])
+    resp = client.post(community, **helper_submission([("files", ("done.jpg", _encoded("TIFF"), "image/jpeg"))]))
     assert resp.status_code == 415, resp.text
     # the case is still open: nothing was stored for the refused upload
     assert client.get(f"/v1/public/platforms/{slug}/cases/{case_id}").json()["case"]["status"] == "community_open"

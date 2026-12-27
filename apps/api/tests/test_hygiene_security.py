@@ -850,10 +850,88 @@ def test_mail_headers_come_out_as_single_lines(fake_smtp, monkeypatch):
     assert msg.get_content().strip() == "第一行\n第二行"  # line breaks belong in the body only
 
 
+@pytest.fixture()
+def resend(monkeypatch, fake_smtp, upstream):
+    """Resend configured next to an SMTP server: Resend must be the one used."""
+    key = throwaway.opaque("resend")
+    monkeypatch.setattr(settings, "RESEND_API_KEY", key)
+    monkeypatch.setattr(settings, "RESEND_API_URL", "https://api.resend.example/emails")
+    monkeypatch.setattr(settings, "SMTP_FROM", "AidFlow 災情通報 <no-reply@aidflow.example>")
+
+    def install(handler):
+        return upstream(handler)
+
+    install.key = key
+    return install
+
+
+def test_resend_sends_one_https_post_and_no_smtp_connection(resend, fake_smtp):
+    seen = resend(lambda request: httpx.Response(200, json={"id": "re_1"}))
+    assert mailer.is_configured()
+    mailer.send("citizen@example.org", "【南投縣豪雨災情】案件進度", "第一行\n第二行")
+    assert len(seen) == 1 and fake_smtp.instances == []
+    req = seen[0]
+    assert req.method == "POST" and str(req.url) == "https://api.resend.example/emails"
+    assert req.headers["authorization"] == f"Bearer {resend.key}"
+    body = json.loads(req.content)
+    assert body == {"from": "AidFlow 災情通報 <no-reply@aidflow.example>", "to": ["citizen@example.org"],
+                    "subject": "【南投縣豪雨災情】案件進度", "text": "第一行\n第二行"}
+
+
+def test_resend_refusal_is_logged_by_code_and_name_never_by_its_message(resend):
+    address = "citizen@example.org"
+    resend(lambda request: httpx.Response(
+        422, json={"statusCode": 422, "name": "validation_error", "message": f"Invalid `to` field: {address}"}))
+    with pytest.raises(ConnectorError) as err:
+        mailer.send(address, "案件進度", "內容")
+    assert "422" in err.value.reason and "validation_error" in err.value.reason
+    assert "@" not in err.value.reason and resend.key not in err.value.reason
+
+
+def test_resend_answer_that_is_not_its_error_json_gives_the_code_only(resend):
+    resend(lambda request: httpx.Response(502, text="<html>citizen@example.org bad gateway</html>"))
+    with pytest.raises(ConnectorError) as err:
+        mailer.send("citizen@example.org", "案件進度", "內容")
+    assert err.value.reason == "Email 寄送失敗：寄信服務回應 502"
+
+
+def test_resend_connection_failure_has_fixed_wording(resend):
+    def down(request):
+        raise httpx.ConnectError("connect to api.resend.example failed", request=request)
+    resend(down)
+    with pytest.raises(ConnectorError) as err:
+        mailer.send("citizen@example.org", "案件進度", "內容")
+    assert err.value.reason == "Email 寄送失敗：寄信服務無法連線（ConnectError）"
+
+
+def test_resend_is_refused_over_plain_http(resend, monkeypatch):
+    seen = resend(lambda request: httpx.Response(200, json={"id": "re_1"}))
+    monkeypatch.setattr(settings, "RESEND_API_URL", "http://api.resend.example/emails")
+    with pytest.raises(ConnectorError):
+        mailer.send("citizen@example.org", "案件進度", "內容")
+    assert seen == []
+
+
+def test_header_injection_is_refused_before_any_resend_request(resend):
+    seen = resend(lambda request: httpx.Response(200, json={"id": "re_1"}))
+    with pytest.raises(ConnectorError) as err:
+        mailer.send("citizen@example.org\r\nBcc: everyone@example.org", "案件進度", "內容")
+    assert "不允許" in err.value.reason and seen == []
+
+
+def test_either_way_of_sending_turns_on_email_notifications(monkeypatch):
+    monkeypatch.setattr(settings, "SMTP_HOST", "")
+    monkeypatch.setattr(settings, "RESEND_API_KEY", "")
+    assert not mailer.is_configured()
+    monkeypatch.setattr(settings, "RESEND_API_KEY", throwaway.opaque("resend"))
+    assert mailer.is_configured()
+
+
 # ══ secrets in code and settings ══
 def test_secret_settings_have_no_literal_default():
     for name in ("AUTH_SECRET", "DATA_ENCRYPTION_KEY", "REPORTER_HASH_SALT", "CWA_API_KEY", "TDX_CLIENT_SECRET",
-                 "LINE_CHANNEL_ACCESS_TOKEN", "LINE_CHANNEL_SECRET", "SMTP_PASSWORD", "EMIC_API_TOKEN"):
+                 "LINE_CHANNEL_ACCESS_TOKEN", "LINE_CHANNEL_SECRET", "SMTP_PASSWORD", "RESEND_API_KEY",
+                 "EMIC_API_TOKEN"):
         field = Settings.model_fields[name]
         assert field.default_factory is str, name  # "not configured", produced at run time
     assert Settings.model_fields["INITIAL_ADMIN_PASSWORD"].default is None

@@ -129,7 +129,7 @@ def test_emic_api_failure_falls_back_to_manual(client, platform, monkeypatch, up
     assert body["result"]["submitted"] is False
 
 
-def test_community_track_citizen_submits_officer_confirms(client, platform):
+def test_community_track_citizen_submits_officer_confirms(client, platform, helper_submission):
     slug = platform["slug"]
     case_id = _case(client, slug, 24.0301, 121.1301, category="flooding")
     r = client.post(f"/v1/cases/{case_id}/review", json={"decision": "community"}).json()
@@ -140,22 +140,28 @@ def test_community_track_citizen_submits_officer_confirms(client, platform):
     url = f"/v1/public/platforms/{slug}/cases/{case_id}/community-report"
     # a photo is required
     assert client.post(url, data={"note": "清好了"}).status_code == 422
-    assert client.post(url, files=[("files", ("x.txt", io.BytesIO(b"no"), "text/plain"))]).status_code == 415
-    ok = client.post(url, files=[("files", ("done.png", io.BytesIO(_png()), "image/png"))],
-                     data={"note": "已清除排水孔，聯絡 0912-000-000", "helper_name": "熱心鄰居"})
+    assert client.post(url, **helper_submission([("files", ("x.txt", b"no", "text/plain"))])).status_code == 415
+    def form():
+        return helper_submission([("files", ("done.png", _png(), "image/png"))])
+    body = form()
+    body["data"]["note"] = "已清除排水孔，聯絡 0912-000-000"
+    ok = client.post(url, **body)
     assert ok.status_code == 201, ok.text
-    assert ok.json()["case"]["status"] == "community_submitted" and ok.json()["photos"] == 1
-    # nobody can submit again while it waits for confirmation
-    assert client.post(url, files=[("files", ("done.png", io.BytesIO(_png()), "image/png"))]).status_code == 409
+    assert ok.json()["case"]["status"] == "community_submitted" and ok.json()["photos"] == 2
+    assert client.post(url, **form()).status_code == 409
+    assert client.post(f"/v1/cases/{case_id}/transition", json={"status": "closed"}).status_code == 409
 
     public = client.get(f"/v1/public/platforms/{slug}/cases/{case_id}").json()
-    assert any(p["kind"] == "after" and p["source"] == "citizen" for p in public["photos"])
-    assert "0912-000-000" not in str(public) and "熱心鄰居" not in str(public)
+    assert not public["photos"]
+    assert all(v not in str(public) for v in ["0912-000-000", "熱心鄰居", "0912345000"])
+    private = client.get(f"/v1/cases/{case_id}").json()
+    assert {p["kind"] for p in private["photos"]} == {"before", "after"}
+    assert any(e["helper_contact"] == "0912345000" for e in private["events"])
 
     # the officer sends it back once …
     back = client.post(f"/v1/cases/{case_id}/community/confirm", json={"approve": False, "note": "照片看不出已清除"}).json()
     assert back["case"]["status"] == "community_open"
-    client.post(url, files=[("files", ("again.png", io.BytesIO(_png()), "image/png"))])
+    assert client.post(url, **form()).status_code == 201
     # … then accepts: closed and off the map
     closed = client.post(f"/v1/cases/{case_id}/community/confirm", json={"approve": True}).json()
     assert closed["case"]["status"] == "closed" and closed["case"]["track"] == "community"
@@ -266,7 +272,7 @@ def test_the_reopen_email_does_not_read_like_a_new_case(client, platform, monkey
     client.post(f"/v1/public/platforms/{slug}/reports", json={
         **body, "client_key": "ro1", "reporter_email": "again@example.com", "notify_opt_in": True})
     case_id = client.post(f"/v1/public/platforms/{slug}/reports", json={**body, "client_key": "ro2"}).json()["case_id"]
-    client.post(f"/v1/cases/{case_id}/review", json={"decision": "community"})
+    client.post(f"/v1/cases/{case_id}/review", json={"decision": "emic", "emic_case_no": "EMIC-REOPEN"})
     client.post(f"/v1/cases/{case_id}/updates", json={"note": "鄰里已清除積水", "public": True})
     client.post(f"/v1/cases/{case_id}/transition", json={"status": "closed"})
     assert client.post(f"/v1/cases/{case_id}/reopen", json={"reason": "積水未退 0912-555-666"}).status_code == 200

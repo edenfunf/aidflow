@@ -14,7 +14,7 @@ function dotColor(item: { event_type: string; to_status: string | null }): strin
 
 export function ProgressSteps({ steps }: { steps: ProgressStep[] }) {
   return (
-    <ol className="flex w-full items-start">
+    <ol className="case-stages flex w-full items-start">
       {steps.map((s, i) => {
         const color = s.reached ? PHASE_HEX[PHASE_OF[s.key]] : "var(--line-2)";
         return (
@@ -41,7 +41,7 @@ export default function CaseTimeline({ items, dense = false }: { items: PublicTi
   if (!items.length) return <div className="text-xs text-[var(--muted)]">尚無處理紀錄。</div>;
   let lastDay = "";
   return (
-    <ol className="relative ml-2.5 border-l border-[var(--line)]">
+    <ol className="case-history relative ml-2.5 border-l border-[var(--line)]">
       {items.map((it, i) => {
         const day = new Date(it.at).toLocaleDateString("zh-TW", { month: "2-digit", day: "2-digit" });
         const showDay = day !== lastDay;

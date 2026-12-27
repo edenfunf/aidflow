@@ -470,6 +470,8 @@ def test_legal_but_weak_production_settings_boot_with_warnings_only():
     ({"INITIAL_ADMIN_PASSWORD": WEAK_INITIAL}, "INITIAL_ADMIN_PASSWORD"),
     ({"SMTP_HOST": "smtp.example.org", "SMTP_STARTTLS": False, "SMTP_FROM": "x <a@example.org>"}, "SMTP_STARTTLS"),
     ({"SMTP_HOST": "smtp.example.org"}, "SMTP_FROM"),
+    ({"RESEND_API_KEY": throwaway.opaque("resend")}, "SMTP_FROM"),
+    ({"RESEND_API_KEY": throwaway.opaque("resend"), "SMTP_HOST": "smtp.example.org"}, "SMTP 設定不會使用"),
     ({"DEMO_MODE": True}, "DEMO_MODE"),
 ])
 def test_risky_production_settings_are_warned_about_but_never_refused(over, expected):
@@ -488,11 +490,11 @@ def test_wildcard_cors_entry_is_refused_outside_development():
 
 def _boot(env: dict) -> subprocess.CompletedProcess:
     """Import main.py in a fresh interpreter (no database is contacted at import)."""
-    clean = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "LC_ALL", "VIRTUAL_ENV")}
+    clean = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "LC_ALL", "VIRTUAL_ENV", "SYSTEMROOT", "WINDIR")}
     # run from an empty directory: no .env file may supply what the test leaves out
     # fixed argument list, no shell, nothing from a request
-    return subprocess.run([sys.executable, "-c", "import main"], cwd=env["MEDIA_ROOT"], capture_output=True, text=True,  # nosec B603
-                          timeout=120, env={**clean, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": str(API_DIR), **env})
+    return subprocess.run([sys.executable, "-c", "import main"], cwd=env["MEDIA_ROOT"], capture_output=True, text=True, encoding="utf-8",  # nosec B603
+                          timeout=120, env={**clean, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8", "PYTHONPATH": str(API_DIR), **env})
 
 
 def test_boot_fails_closed_without_environment_and_starts_with_legal_production_settings(tmp_path):
@@ -730,7 +732,7 @@ def test_agency_photo_upload_records_the_officer(client, platform, auth_on):
 def test_pii_views_cover_addresses_carry_the_ip_and_are_not_logged_on_every_refresh(client, platform, auth_on):
     slug = platform["slug"]
     # no name, phone or e-mail — only a full street address
-    case_id = _case(client, slug, 24.12, 121.22, address="南投縣埔里鎮中山路一段 100 號 3 樓")
+    case_id = _case(client, slug, 24.120245, 121.220184, address="南投縣埔里鎮中山路一段 100 號 3 樓")
     officer, admin = _make_user("officer"), _make_user("admin")
     ho, ha = _headers(client, officer), _headers(client, admin)
     for _ in range(4):  # the console refreshes an open case every 15 seconds
@@ -745,6 +747,9 @@ def test_pii_views_cover_addresses_carry_the_ip_and_are_not_logged_on_every_refr
     assert len(_events("pii.viewed", case_id=case_id)) == 2
     # the administrator has no view_pii: masked address, nothing logged
     admin_view = client.get(f"/v1/cases/{case_id}", headers=ha).json()
+    assert view["case"]["lat"] == pytest.approx(24.120245)
+    for row in [admin_view["case"], *admin_view["reports"]]:
+        assert (row["lat"], row["lon"]) == (24.12, 121.22)
     assert not admin_view["pii_visible"] and all("100" not in (r["address"] or "") for r in admin_view["reports"])
     assert len(_events("pii.viewed", case_id=case_id)) == 2
     # single report: same rule
@@ -757,7 +762,7 @@ def test_pii_views_cover_addresses_carry_the_ip_and_are_not_logged_on_every_refr
 # ══ console views for roles without view_pii ══
 def test_console_map_and_lists_do_not_hand_out_addresses_or_contact_details(client, platform, auth_on):
     slug = platform["slug"]
-    _report(client, slug, lat=24.13, lon=121.23, address="南投縣埔里鎮中山路一段 100 號",
+    _report(client, slug, lat=24.130245, lon=121.230184, address="南投縣埔里鎮中山路一段 100 號",
             description="屋主：陳美麗 電話 0912-345-678 住中山路一段100號3樓", reporter_contact="0912345678")
     admin, officer = _make_user("admin"), _make_user("officer")
     ha, ho = _headers(client, admin), _headers(client, officer)
@@ -766,7 +771,8 @@ def test_console_map_and_lists_do_not_hand_out_addresses_or_contact_details(clie
         feat = next(f for f in body.json()["features"] if f["properties"]["layer"] == "citizen_reports")
         props = feat["properties"]
         assert "address" not in props and props["location_label"] == "南投縣埔里鎮中山路一段一帶"
-        assert feat["geometry"]["coordinates"] == [121.23, 24.13]  # exact position stays for operations
+        expected = [121.23, 24.13] if h == ha else [121.230184, 24.130245]
+        assert feat["geometry"]["coordinates"] == expected
         for leaked in ("100 號", "100號", "0912-345-678", "0912345678", "陳美麗"):
             assert leaked not in body.text
         listed = client.get(f"/v1/platforms/{platform['id']}/reports", headers=h)
@@ -1087,3 +1093,24 @@ def test_rejecting_reports_and_new_reports_keep_the_spot_count_right(client, pla
         clusters = db.execute(text("SELECT report_count FROM report_clusters WHERE platform_id = :p"),
                               {"p": platform["id"]}).scalars().all()
     assert live == 3 and sum(clusters) == 3
+
+def test_private_evidence_only_visible_to_case_handlers(client, platform, auth_on, helper_submission):
+    slug = platform["slug"]
+    case_id = _case(client, slug, 24.13456, 121.23184)
+    ho = _headers(client, _make_user("officer"))
+    ha = _headers(client, _make_user("admin"))
+    base = f"/v1/cases/{case_id}"
+    assert client.post(base + "/review", headers=ho, json={"decision": "community"}).status_code == 200
+    from tests.test_report_pipeline import _png_bytes
+
+    after = [("files", ("after.png", _png_bytes(), "image/png"))]
+    response = client.post(f"/v1/public/platforms/{slug}/cases/{case_id}/community-report", **helper_submission(after))
+    assert response.status_code == 201, response.text
+    full = client.get(base, headers=ho).json()
+    masked = client.get(base, headers=ha).json()
+    assert len(full["photos"]) == 2 and not masked["photos"]
+    assert not any(e.get("helper_contact") or e.get("evidence_ids") for e in masked["events"])
+    for photo in full["photos"]:
+        url = f"/v1/photos/{photo['id']}/file"
+        assert client.get(url, headers=ha).status_code == 403
+        assert client.get(url, headers=ho).status_code == 200

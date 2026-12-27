@@ -17,7 +17,8 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import DomainError
 from app.db.models import IncidentCase, Platform, Report, ReportCluster
-from app.domain.categories import CATEGORIES, REPORTER_ROLE_KEYS, escalate
+from app.domain.categories import CATEGORIES, REPORTER_ROLE_KEYS, escalate, local_categories
+from app.domain.case_states import OPEN_STATUSES
 from app.schemas.report import ReportCreate
 from app.services import cluster_service, notification_service, outbox_service, privacy_service
 from app.utils.geo import TOWN_CENTROIDS, haversine_m, normalize_admin
@@ -77,7 +78,7 @@ _RAW_PAYLOAD_EXCLUDE = {"reporter_name", "reporter_contact", "reporter_email", "
 def allowed_categories(platform: Platform) -> list[str]:
     cats = (platform.scenario or {}).get("report_categories") or []
     keys = [c.get("key") for c in cats if isinstance(c, dict) and c.get("key") in CATEGORIES]
-    return keys or list(CATEGORIES.keys())
+    return local_categories(keys or list(CATEGORIES), platform.county)
 
 
 def known_town(platform: Platform, town: str | None) -> str | None:
@@ -184,7 +185,9 @@ def create_report(
         },
     )
 
-    cluster, case = cluster_service.process_report(db, platform, report)
+    cluster, case = cluster_service.process_report(
+        db, platform, report, confirmed_cluster_id=payload.confirmed_cluster_id
+    )
     db.commit()
     db.refresh(report)
     if cluster is not None:
@@ -216,6 +219,15 @@ def _notify_after_intake(db: Session, platform: Platform, report: Report,
         logger.error("intake notification failed for report %s: %s", report.id, error_trace(exc))
 
 
+def public_report_filter(platform_id: uuid.UUID):
+    """The list count, page and map all use the same live reports."""
+    visible_cases = select(IncidentCase.id).where(
+        IncidentCase.platform_id == platform_id, IncidentCase.merged_into_id.is_(None),
+        IncidentCase.status.in_([s.value for s in OPEN_STATUSES]),
+    )
+    return (Report.status != "rejected") & (Report.case_id.is_(None) | Report.case_id.in_(visible_cases))
+
+
 def list_reports(
     db: Session,
     platform_id: uuid.UUID,
@@ -226,10 +238,13 @@ def list_reports(
     severity: str | None = None,
     since: datetime | None = None,
     unlocated: bool = False,
+    public_only: bool = False,
     limit: int = 100,
     offset: int = 0,
 ) -> tuple[list[Report], int]:
     filters = [Report.platform_id == platform_id]
+    if public_only:
+        filters.append(public_report_filter(platform_id))
     if unlocated:
         # sent without a position: never joins a spot, so it cannot become a case by itself
         filters += [Report.lat.is_(None), Report.cluster_id.is_(None), Report.case_id.is_(None),
@@ -246,13 +261,45 @@ def list_reports(
         filters.append(Report.created_at >= since)
     total = db.scalar(select(func.count()).select_from(Report).where(*filters)) or 0
     rows = db.scalars(
-        select(Report).where(*filters).order_by(Report.created_at.desc()).limit(limit).offset(offset)
+        select(Report).where(*filters).order_by(Report.created_at.desc(), Report.id.desc()).limit(limit).offset(offset)
     ).all()
     return list(rows), int(total)
 
 
 def get_report(db: Session, report_id: uuid.UUID) -> Report | None:
     return db.get(Report, report_id)
+
+
+class AlreadyLocatedError(DomainError):
+    pass
+
+
+def locate_report(db: Session, platform: Platform, report: Report, *, lat: float, lon: float,
+                  actor: str) -> tuple[Report, IncidentCase | None]:
+    """An officer fills in where a report without a position happened. It then
+    goes through the same clustering as any other report. A position the
+    citizen sent, or one already filled in, is never replaced here."""
+    # same order as intake: two officers locating the same report queue up here
+    cluster_service.intake_lock(db, platform.id)
+    db.refresh(report, with_for_update=True)
+    if report.status == "rejected":
+        raise AlreadyLocatedError("這筆通報已排除")
+    if report.lat is not None or report.cluster_id is not None:
+        raise AlreadyLocatedError("這筆通報已經有位置，請重新整理")
+    report.lat, report.lon = lat, lon
+    report.town = report.town or nearest_town(platform, lat, lon)
+    outbox_service.enqueue_event(
+        db, event_type="report.located", aggregate_id=report.id,
+        payload={"platform_id": str(platform.id), "report_id": str(report.id), "actor": actor},
+    )
+    cluster, case = cluster_service.process_report(db, platform, report)
+    db.commit()
+    db.refresh(report)
+    if case is not None:
+        db.refresh(case)
+    if report.case_id:  # a new spot needs no message: the officer is looking at it
+        _notify_after_intake(db, platform, report, cluster, case)
+    return report, case
 
 
 def reject_report(db: Session, report: Report, *, note: str | None = None, actor: str | None = None) -> Report:
@@ -272,7 +319,7 @@ def reject_report(db: Session, report: Report, *, note: str | None = None, actor
         cluster = db.get(ReportCluster, report.cluster_id)
         platform = db.get(Platform, report.platform_id)
         if cluster is not None and platform is not None:
-            cluster_service._recount(db, cluster, cluster_service.policy_for(platform))
+            cluster_service.recount(db, cluster, cluster_service.policy_for(platform))
             if cluster.case_id:
                 case = db.get(IncidentCase, cluster.case_id)
                 if case is not None:

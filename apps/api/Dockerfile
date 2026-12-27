@@ -28,8 +28,8 @@ WORKDIR /app
 # date in an image that has no use for them. The wheels that ensurepip keeps for
 # re-installing them go too.
 # To run the tests against this image use scripts/api_tests.sh (repo root).
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt \
+COPY requirements.lock .
+RUN pip install --no-cache-dir --require-hashes --only-binary :all: -r requirements.lock \
     && pip uninstall -y setuptools wheel \
     && python -m pip uninstall -y pip \
     && rm -rf /usr/local/lib/python3.11/ensurepip/_bundled

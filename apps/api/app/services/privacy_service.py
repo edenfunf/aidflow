@@ -146,6 +146,29 @@ def mask_address(address: str | None) -> str | None:
     return redact_text(text)
 
 
+# Public addresses are allow-listed to an administrative area or street.
+# Free-form landmarks, mileposts, household names and bare street numbers
+# after that boundary are not safe just because they omit the word 號.
+_ROAD = re.compile(r"^([一-鿿]{1,40}?(?:路|街|大道)(?:[一二三四五六七八九十\d]{1,3}段)?|"
+                   r"[一-鿿]{0,32}(?:台|臺|投|縣道|省道|國道)\d{1,3}[甲乙丙丁]?線?)")
+_AREA = re.compile(r"^([一-鿿]{1,30}(?:村|里|鄉|鎮|區|市|縣))")
+_COORDINATE = re.compile(r"(?<!\d)(?:1[12]\d|2\d)\.\d{4,}")
+_DETAIL = re.compile(rf"{_NUM}{_SP}[巷弄樓]|(?<=[街路段巷弄村里]){_SP}\d{{1,6}}(?:[-之]\d{{1,6}})?(?![\d段公米公里台輛人])")
+
+
+def public_address(address: str | None) -> str | None:
+    masked = mask_address(address)
+    if not masked:
+        return None
+    match = _ROAD.match(masked) or _AREA.match(masked)
+    return f"{match[1]}一帶" if match else None
+
+
+def public_text(value: str | None) -> str | None:
+    text = redact_text(value)
+    return _DETAIL.sub(REDACTED, _COORDINATE.sub(REDACTED, text)) if text else text
+
+
 def public_coords(lat: float | None, lon: float | None) -> tuple[float | None, float | None]:
     if lat is None or lon is None:
         return None, None
@@ -200,7 +223,7 @@ def public_town(town: str | None) -> str | None:
     hold free text, so the same redaction applies on the way out."""
     if not town:
         return town
-    return (redact_text(town) or "")[:50] or None
+    return (public_text(town) or "")[:50] or None
 
 
 def public_report_properties(report) -> dict:
@@ -212,8 +235,8 @@ def public_report_properties(report) -> dict:
         "severity": report.triage_severity,
         "status": report.status,
         "town": public_town(report.town),
-        "location_label": mask_address(report.address),
-        "description": redact_text(report.description),
+        "location_label": public_address(report.address),
+        "description": public_text(report.description),
         "reporter_role": report.reporter_role,
         "photo_count": report.photo_count,
         "case_id": str(report.case_id) if report.case_id else None,

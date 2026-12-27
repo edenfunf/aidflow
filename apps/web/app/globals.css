@@ -15,8 +15,8 @@
   --surface-3: #eef2f6;
   --ink: #101828;
   --ink-2: #344054;
-  --muted: #667085;
-  --faint: #98a2b3;
+  --muted: #475467;
+  --faint: #526074;
   --line: #e4e7ec;
   --line-2: #d0d5dd;
   --brand: #0b2545;
@@ -25,8 +25,8 @@
   --focus: #2e5aac;
 
   /* severity: one ordered ramp, always paired with a text label */
-  --sev-low: #98a2b3;
-  --sev-medium: #dc8a0c;
+  --sev-low: #475467;
+  --sev-medium: #915300;
   --sev-high: #d92d20;
   --sev-critical: #7a0c16;
 
@@ -103,7 +103,18 @@
   }
   /* short, wide screens (a phone held sideways): the layer panel sits at the left edge,
      under the site header (60px, 100px below the sm breakpoint) */
-  @media (max-height: 480px) and (min-width: 560px) {
+  @media (max-height: 480px) {
+    .af-status-strip {
+      display: flex !important;
+      flex-wrap: nowrap !important;
+      gap: 1rem !important;
+      overflow-x: auto;
+      padding: 0.4rem 0.6rem !important;
+      white-space: nowrap;
+    }
+    .af-status-strip > div:first-child > div:first-child { display: none; }
+    .af-map-tools [role="group"] { flex: 1 1 0% !important; }
+
     .af-layer-panel {
       position: fixed !important;
       top: 104px;
@@ -674,15 +685,15 @@
 [data-console-theme="dark"] {
   color-scheme: dark;
   --bg: #0d1420;
-  --surface: #141d2b;
-  --surface-2: #182335;
-  --surface-3: #1f2c40;
+  --surface: #182437;
+  --surface-2: #24354d;
+  --surface-3: #2a3e59;
   --ink: #eef2f7;
   --ink-2: #c8d2df;
-  --muted: #8b99ad;
-  --faint: #5e6d82;
-  --line: #243145;
-  --line-2: #33435b;
+  --muted: #c0cfdf;
+  --faint: #a8bad1;
+  --line: #465b76;
+  --line-2: #617a99;
   --brand: #2e5aac;
   --brand-2: #3b6fd0;
   --focus: #6f9df2;
@@ -690,6 +701,10 @@
   --st-done: #3ccf8e;
   --st-pending: #f0a04b;
   --st-community: #4fc3d9;
+  --sev-critical: #ff90a6;
+  --sev-high: #ffac85;
+  --sev-medium: #ffd36b;
+  --sev-low: #c0cfdf;
 }
 [data-console-theme="dark"] body {
   background-color: var(--bg);
@@ -841,15 +856,22 @@ a.af-panel:hover,
   }
 }
 
-/* console KPI strip: fixed-width cards that swipe on a phone, grid from md up */
-.af-kpi-row > * {
-  flex: 0 0 150px;
-  scroll-snap-align: start;
-}
-@media (min-width: 768px) {
-  .af-kpi-row > * {
-    flex: initial;
+/* Keep every queue shortcut visible on a phone. */
+@media (max-width: 767px) {
+  .af-kpi-row .af-kpi {
+    min-width: 0;
+    padding: 0.5rem;
+    text-align: center;
   }
+  .af-kpi-row .af-kpi > div:first-of-type {
+    justify-content: center;
+    padding: 0;
+  }
+  .af-kpi-row .af-kpi > div:nth-of-type(2) {
+    padding: 0;
+    font-size: 1.5rem;
+  }
+  .af-kpi-row .af-kpi > div:last-child { display: none; }
 }
 
 /* map controls are finger targets on a phone */
@@ -1080,4 +1102,33 @@ a.af-panel:hover,
   .af-table-stack td .justify-end {
     justify-content: flex-start;
   }
+}
+
+.af-pin-label {
+  position: absolute;
+  top: -1.65rem;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  border: 1px solid #475467;
+  border-radius: 5px;
+  padding: 1px 6px;
+  background: white;
+  color: #101828;
+  font: 700 16px/1.35 system-ui, sans-serif;
+}
+.af-pin-selected .af-pin-label, .af-pin:focus-visible .af-pin-label {
+  color: white;
+  background: #0b2545;
+  outline: 2px solid white;
+}
+.af-report { font-size: 17px; }
+.af-report .af-input, .af-report .af-label, .af-report .af-btn { font-size: 18px; }
+.af-hud .af-hud-chip, .af-hud-chip { font-size: 16px; min-height: 42px; }
+[data-console-theme="dark"] .af-panel, [data-console-theme="dark"] .af-kpi {
+  box-shadow: 0 3px 10px #0004;
+  border-color: var(--line-2);
+}
+[data-console-theme="dark"] .divide-y > :not([hidden]) ~ :not([hidden]) {
+  border-color: var(--line);
 }

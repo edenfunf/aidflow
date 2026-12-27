@@ -27,6 +27,7 @@ import type {
   MapFeatureCollection,
   Me,
   ModuleSpecItem,
+  NearbyReport,
   NotificationLogItem,
   PhotoItem,
   PlatformDetail,
@@ -47,8 +48,11 @@ import type {
 } from "./types";
 import { safeApiPath, seg } from "./safeUrl";
 
+import { apiOrigin } from "./apiOrigin.cjs";
+
 function resolveApiBase(): string {
-  if (process.env.NEXT_PUBLIC_API_BASE_URL) return process.env.NEXT_PUBLIC_API_BASE_URL;
+  const configured = apiOrigin(process.env.NEXT_PUBLIC_API_BASE_URL);
+  if (configured) return configured;
   // while the server prerenders the page shell nothing is fetched
   if (typeof window === "undefined") return "";
   // the API is reached with the scheme the page itself was loaded with
@@ -235,38 +239,51 @@ async function request<T>(path: string, init?: RequestInit & { rawBody?: boolean
   const headers: Record<string, string> = { ...((init?.headers as Record<string, string>) || {}) };
   if (init?.body && !init.rawBody && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
   const token = getToken();
-  if (token && !path.startsWith("/v1/public")) headers.Authorization = `Bearer ${token}`;
+  if (token && !isPublicPath(path)) headers.Authorization = `Bearer ${token}`;
 
   // a request that never answers must not hold the page (and a browser connection) forever;
   // uploads get longer because a phone photo on a slow link really takes that long
   const timeoutMs = init?.rawBody ? 120_000 : 20_000;
-  const attempt = async (): Promise<Response> => {
+  const attempt = async () => {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    const cancel = () => ctl.abort();
+    const parent = init?.signal;
+    if (parent?.aborted) cancel();
+    parent?.addEventListener("abort", cancel, { once: true });
     try {
-      return await fetch(`${API_BASE}${path}`, { ...init, headers, cache: "no-store", signal: init?.signal ?? ctl.signal });
+      const res = await fetch(`${API_BASE}${path}`, {
+        ...init, headers, cache: "no-store", signal: ctl.signal, credentials: "omit", redirect: "error",
+      });
+      // Keep the timeout running until the response body has arrived.
+      const body = res.status === 204 ? undefined : await res.json().catch((error) => {
+        if (res.ok || ctl.signal.aborted) throw error;
+        return undefined;
+      });
+      return { res, body };
     } finally {
       clearTimeout(timer);
+      parent?.removeEventListener("abort", cancel);
     }
   };
-  let res: Response;
+  let result: Awaited<ReturnType<typeof attempt>>;
   try {
     try {
-      res = await attempt();
+      result = await attempt();
     } catch (first) {
       // reads are safe to repeat once (a restart or a dropped connection); writes are not
-      if ((init?.method || "GET").toUpperCase() !== "GET") throw first;
-      res = await attempt();
+      if (init?.signal?.aborted || (init?.method || "GET").toUpperCase() !== "GET") throw first;
+      result = await attempt();
     }
   } catch (err) {
     const timedOut = (err as Error)?.name === "AbortError";
     throw new ApiError(0, timedOut ? "伺服器回應逾時，請稍後再試一次。" : `無法連線到 API（${API_BASE}），請確認後端是否啟動。`, err);
   }
+  const { res, body } = result;
   if (!res.ok) {
     let detail: unknown = `${res.status} ${res.statusText}`;
     let message = String(detail);
-    try {
-      const body = await res.json();
+    if (body !== undefined) {
       detail = body?.detail ?? body;
       message =
         typeof body?.detail === "string"
@@ -274,7 +291,7 @@ async function request<T>(path: string, init?: RequestInit & { rawBody?: boolean
           : Array.isArray(body?.detail)
             ? describeValidation(body.detail)
             : readable(res.status, String(body?.detail?.message || ""));
-    } catch {
+    } else {
       /* non-JSON error */
       message = readable(res.status, "");
     }
@@ -292,8 +309,7 @@ async function request<T>(path: string, init?: RequestInit & { rawBody?: boolean
     }
     throw new ApiError(res.status, message, detail);
   }
-  if (res.status === 204) return undefined as T;
-  return (await res.json()) as T;
+  return body as T;
 }
 
 async function requestImage(path: string): Promise<Blob> {
@@ -302,7 +318,7 @@ async function requestImage(path: string): Promise<Blob> {
   const token = getToken();
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${safe}`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, cache: "no-store", signal: AbortSignal.timeout(20_000) });
+    res = await fetch(`${API_BASE}${safe}`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, cache: "no-store", credentials: "omit", redirect: "error", signal: AbortSignal.timeout(20_000) });
   } catch (err) {
     throw new ApiError(0, "無法載入照片，請稍後再試一次。", err);
   }
@@ -371,6 +387,10 @@ export const api = {
     request<{ items: PublicCase[]; total: number }>(`/v1/public/platforms/${seg(slug)}/cases${qs(params)}`),
   publicCase: (slug: string, caseId: string) =>
     request<PublicCaseDetail>(`/v1/public/platforms/${seg(slug)}/cases/${seg(caseId)}`),
+  nearbyReports: (slug: string, body: { lat: number; lon: number; category: string }) =>
+    request<{ items: NearbyReport[]; radius_m: number }>("/v1/public/platforms/" + seg(slug) + "/nearby", {
+      method: "POST", body: JSON.stringify(body),
+    }),
   submitReport: (slug: string, payload: SubmitReportPayload) =>
     request<SubmitReportResponse>(`/v1/public/platforms/${seg(slug)}/reports`, {
       method: "POST",
@@ -389,11 +409,13 @@ export const api = {
       headers: uploadToken ? { "X-Upload-Token": uploadToken } : undefined,
     });
   },
-  submitCommunityReport: (slug: string, caseId: string, body: { files: File[]; note?: string; helper_name?: string }) => {
+  submitCommunityReport: (slug: string, caseId: string, body: { before: File; files: File[]; note?: string; helper_name: string; helper_contact: string }) => {
     const form = new FormData();
     body.files.forEach((f) => form.append("files", f));
     if (body.note) form.append("note", body.note);
-    if (body.helper_name) form.append("helper_name", body.helper_name);
+    form.append("before", body.before);
+    form.append("helper_name", body.helper_name);
+    form.append("helper_contact", body.helper_contact);
     return request<CommunitySubmitResponse>(`/v1/public/platforms/${seg(slug)}/cases/${seg(caseId)}/community-report`, {
       method: "POST",
       body: form,
@@ -462,6 +484,8 @@ export const api = {
 
   // ── cases ──
   getCase: (caseId: string) => request<CaseDetail>(`/v1/cases/${seg(caseId)}`),
+  mergeCase: (caseId: string, targetId: string) =>
+    request<CaseActionResponse>("/v1/cases/" + seg(caseId) + "/merge", { method: "POST", body: JSON.stringify({ target_id: targetId }) }),
   reviewCase: (caseId: string, body: { decision: ReviewDecision; note?: string; emic_case_no?: string; emic_status?: string; assigned_unit?: string }) =>
     request<CaseActionResponse>(`/v1/cases/${seg(caseId)}/review`, { method: "POST", body: JSON.stringify(body) }),
   reopenCase: (caseId: string, reason: string) =>
@@ -484,6 +508,9 @@ export const api = {
   // permanent: the file and its record are deleted, the removal is audited
   removePhoto: (photoId: string) => request<void>(`/v1/photos/${seg(photoId)}`, { method: "DELETE" }),
   // the reason travels in the body, not in the address (access logs)
+  getReport: (reportId: string) => request<{ report: ReportInternal; photos: PhotoItem[] }>(`/v1/reports/${seg(reportId)}`),
+  locateReport: (reportId: string, lat: number, lon: number) =>
+    request<ReportInternal>(`/v1/reports/${seg(reportId)}/locate`, { method: "POST", body: JSON.stringify({ lat, lon }) }),
   rejectReport: (reportId: string, note?: string) =>
     request<ReportInternal>(`/v1/reports/${seg(reportId)}/reject`, { method: "POST", body: JSON.stringify({ note: note || null }) }),
 

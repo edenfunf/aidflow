@@ -34,6 +34,7 @@ export const STATUS_LABEL: Record<CaseStatus, string> = {
   community_open: "開放民眾協助",
   community_submitted: "處理完成確認中",
   closed: "已結案",
+  merged: "已併案",
   dismissed: "不成案",
 };
 
@@ -51,14 +52,16 @@ export const PHASE_OF: Record<CaseStatus, Phase> = {
   community_open: "community",
   community_submitted: "community",
   closed: "done",
+  merged: "merged",
   dismissed: "dismissed",
 };
 
 export const PHASE_LABEL: Record<Phase, string> = {
   pending: "審核中",
   active: "處理中（EMIC）",
-  community: "民眾可協助",
+  community: "民眾協助",
   done: "已結案",
+  merged: "已併案",
   dismissed: "不成案",
 };
 
@@ -67,6 +70,7 @@ export const PHASE_COLOR: Record<Phase, string> = {
   active: "var(--st-active)",
   community: "var(--st-community)",
   done: "var(--st-done)",
+  merged: "var(--st-active)",
   dismissed: "var(--st-dismissed)",
 };
 
@@ -75,6 +79,7 @@ export const PHASE_HEX: Record<Phase, string> = {
   active: "#1d4ed8",
   community: "#0e7490",
   done: "#067647",
+  merged: "#1d4ed8",
   dismissed: "#667085",
 };
 
@@ -109,7 +114,10 @@ export const CATEGORY_LABEL: Record<string, string> = {
   landslide: "土石流",
   trapped_person: "人員受困",
   bridge_damage: "橋梁受損",
-  fallen_tree: "倒木",
+  fallen_tree: "路樹倒塌",
+  heavy_rain: "豪雨／暴雨",
+  earthquake: "地震",
+  multi_vehicle_crash: "大型連環車禍",
   power_outage: "停電",
   water_outage: "停水",
   building_damage: "建築損害",
@@ -126,6 +134,9 @@ export const CATEGORY_LAYER: Record<string, string> = {
   road_blocked: "road_damage",
   bridge_damage: "road_damage",
   fallen_tree: "road_damage",
+  heavy_rain: "flooding",
+  earthquake: "building_damage",
+  multi_vehicle_crash: "road_damage",
   flooding: "flooding",
   embankment_damage: "flooding",
   landslide: "landslide",
@@ -153,11 +164,11 @@ export const LAYERS: Record<string, LayerMeta> = {
   citizen_reports: { key: "citizen_reports", label: "民眾通報", hex: "#667085", kind: "internal" },
   heatmap: { key: "heatmap", label: "災情熱區", hex: "#d92d20", kind: "internal" },
   government_processing: { key: "government_processing", label: "政府處理中", hex: "#1d4ed8", kind: "internal" },
-  flooding: { key: "flooding", label: "積淹水", hex: "#2563eb", kind: "category" },
+  flooding: { key: "flooding", label: "積淹水、豪雨與堤防", hex: "#2563eb", kind: "category" },
   road_damage: { key: "road_damage", label: "道路災害", hex: "#ea580c", kind: "category" },
   landslide: { key: "landslide", label: "土石流", hex: "#ca8a04", kind: "category" },
   trapped_people: { key: "trapped_people", label: "人員受困", hex: "#be123c", kind: "category" },
-  building_damage: { key: "building_damage", label: "建築損害", hex: "#7c3aed", kind: "category" },
+  building_damage: { key: "building_damage", label: "建築、地震與火災", hex: "#7c3aed", kind: "category" },
   lifeline: { key: "lifeline", label: "維生管線", hex: "#0d9488", kind: "category" },
   other: { key: "other", label: "其他", hex: "#667085", kind: "category" },
   shelter: { key: "shelter", label: "避難收容", hex: "#067647", kind: "official", glyph: "收" },
@@ -208,7 +219,7 @@ export const MODULE_TYPE_LABEL: Record<string, string> = {
 export const TREND_LABEL: Record<string, string> = {
   rising: "通報增加中",
   falling: "通報趨緩",
-  steady: "情勢平穩",
+  steady: "通報量平穩",
 };
 
 export const NOTIFY_KIND_LABEL: Record<string, string> = {

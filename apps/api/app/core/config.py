@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import re
 from typing import ClassVar
+from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -82,6 +84,7 @@ class Settings(BaseSettings):
     # 自動化測試必須明確設定 development／test／local（docker-compose 與 tests/conftest
     # 已設定），避免少設一個變數就以開發模式對外提供服務。
     ENVIRONMENT: str = "production"
+    PUBLIC_DEPLOYMENT: bool = False
 
     # Demo mode: enables the demo scenario seeder (/v1/demo/*). Off by default so
     # a production deployment cannot inject synthetic reports into a live platform.
@@ -218,7 +221,12 @@ class Settings(BaseSettings):
     LINE_WEBHOOK_MAX_AGE_MINUTES: int = 10
 
     # ── Email：通報民眾的案件進度通知 ───────────────────────────────────
-    # 未設定 SMTP_HOST 時通知記錄為「模擬」，不會真的寄出。
+    # 兩種寄信方式擇一：RESEND_API_KEY（經 HTTPS 呼叫 Resend 寄信 API）或 SMTP_HOST
+    # （SMTP 伺服器）。兩者都設定時使用 Resend；都未設定時通知記錄為「模擬」，不會真的寄出。
+    # 部分雲端平台（例如 Railway 的 Hobby 方案）封鎖對外 SMTP 連線，這時請用 Resend。
+    # 寄件人位址（SMTP_FROM）的網域須先在 Resend 完成網域驗證（DNS 紀錄）。
+    RESEND_API_KEY: str = Field(default_factory=str)
+    RESEND_API_URL: str = "https://api.resend.com/emails"
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
     SMTP_USERNAME: str = ""
@@ -227,6 +235,7 @@ class Settings(BaseSettings):
     # 郵件伺服器不支援時通知信記錄為「失敗」，不會改以未加密連線寄出。
     # SMTP_STARTTLS 已停用、不影響寄信行為；保留欄位只為了在仍設為 false 的部署啟動時提醒。
     SMTP_STARTTLS: bool = True
+    # 寄件人與逾時秒數：SMTP 與 Resend 共用
     SMTP_FROM: str = "AidFlow 災情通報 <no-reply@localhost>"
     SMTP_TIMEOUT_SECONDS: int = 10
     # 同一個收件位址每小時／每日最多寄出的進度通知信數（通報時填寫的 Email 不經驗證，
@@ -265,6 +274,7 @@ class Settings(BaseSettings):
         "CWA_API_BASE", "CWA_FILE_API_BASE", "WRA_API_BASE", "NANTOU_CKAN_BASE", "MOI_SHELTER_CSV_URL",
         "ARDSWC_ALERT_URL", "ARDSWC_STREAM_SHP_URL", "ARDSWC_IMPACT_SHP_URL", "ARDSWC_LANDSLIDE_SHP_URL",
         "TDX_API_BASE", "MOI_RIS_API_BASE", "TAIPOWER_OUTAGE_ZIP_URL", "NCDR_CAP_FEED_URL", "EMIC_SUBMIT_URL",
+        "RESEND_API_URL",
     )
 
     @property
@@ -273,9 +283,9 @@ class Settings(BaseSettings):
 
     def startup_problems(self) -> list[str]:
         """Settings that must never reach a non-development deployment."""
-        if self.is_development:
+        if self.is_development and not self.PUBLIC_DEPLOYMENT:
             return []
-        problems: list[str] = []
+        problems: list[str] = self.public_deployment_problems() if self.PUBLIC_DEPLOYMENT else []
         if not self.AUTH_SECRET.strip():
             problems.append("AUTH_SECRET 未設定（登入權杖簽章密鑰）")
         elif len(self.AUTH_SECRET.strip()) < 32:
@@ -288,6 +298,50 @@ class Settings(BaseSettings):
             problems.append("AUTH_REQUIRED 為 false（後台端點將不需登入）")
         if self.cors_allow_all:
             problems.append("CORS_ORIGINS 為 *（請列出實際的前端網域）")
+        return problems
+
+    def public_deployment_problems(self) -> list[str]:
+        """Strict checks for public deployments. Diagnostics never include values."""
+        problems = []
+        if self.ENVIRONMENT.strip().lower() != "production":
+            problems.append("PUBLIC_DEPLOYMENT 需要 ENVIRONMENT=production")
+        if self.DEMO_MODE:
+            problems.append("公開服務須停用 DEMO_MODE")
+        for name in ("AUTH_IDLE_MINUTES", "AUTH_LOCK_MINUTES", "MAX_BODY_BYTES", "MAX_PUBLIC_BODY_BYTES",
+                     "MEDIA_MAX_BYTES", "RATE_LIMIT_LOGIN_PER_MINUTE", "RATE_LIMIT_REPORTS_PER_MINUTE",
+                     "RATE_LIMIT_UPLOADS_PER_MINUTE", "RATE_LIMIT_PUBLIC_GET_PER_MINUTE",
+                     "RATE_LIMIT_LAYERS_PER_MINUTE", "RATE_LIMIT_MEDIA_PER_MINUTE"):
+            if getattr(self, name) <= 0:
+                problems.append(f"{name} 必須大於零")
+        if not self.RATE_LIMIT_ENABLED:
+            problems.append("公開服務須開啟 RATE_LIMIT_ENABLED")
+        if not 1 <= self.AUTH_TOKEN_HOURS <= 24 or not 1 <= self.AUTH_MAX_FAILED_ATTEMPTS <= 20:
+            problems.append("請檢查 AUTH_TOKEN_HOURS 與 AUTH_MAX_FAILED_ATTEMPTS")
+        if self.AUTH_MIN_PASSWORD_LENGTH < 10 or not self.AUTH_FORCE_PASSWORD_CHANGE:
+            problems.append("請檢查 AUTH_MIN_PASSWORD_LENGTH 與 AUTH_FORCE_PASSWORD_CHANGE")
+        keys = (self.AUTH_SECRET.strip(), self.DATA_ENCRYPTION_KEY.strip(), self.REPORTER_HASH_SALT.strip())
+        if len(set(keys)) != 3 or len(keys[1]) < 32 or len(keys[2]) < 16:
+            problems.append("AUTH_SECRET、DATA_ENCRYPTION_KEY、REPORTER_HASH_SALT 必須獨立且長度足夠")
+
+        def https_origin(value: str) -> bool:
+            if not re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?/?", value):
+                return False
+            try:
+                parts = urlsplit(value)
+                labels = (parts.hostname or "").split(".")
+                return (len(labels) >= 2 and parts.port != 0 and not labels[-1].isdigit()
+                        and labels[-1] != "localhost" and all(
+                            re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels
+                        ))
+            except ValueError:
+                return False
+
+        for name in ("WEB_PUBLIC_BASE_URL", "API_PUBLIC_BASE_URL"):
+            if not https_origin(getattr(self, name)):
+                problems.append(f"{name} 須為 HTTPS 來源")
+        if (self.WEB_PUBLIC_BASE_URL.rstrip("/") not in self.cors_origins_list
+                or not all(map(https_origin, self.cors_origins_list))):
+            problems.append("CORS_ORIGINS 須包含網站且僅允許 HTTPS 來源")
         return problems
 
     def startup_warnings(self) -> list[str]:
@@ -344,8 +398,10 @@ class Settings(BaseSettings):
         if self.SMTP_HOST and self.SMTP_PORT != 465 and not self.SMTP_STARTTLS:
             notes.append("SMTP_STARTTLS 為 false，但此設定已停用：寄信一律使用 TLS（465 埠隱含 TLS，其餘埠 STARTTLS），"
                          "郵件伺服器若不支援，通知信會記錄為失敗")
-        if self.SMTP_HOST and "localhost" in self.SMTP_FROM:
+        if (self.SMTP_HOST or self.RESEND_API_KEY) and "localhost" in self.SMTP_FROM:
             notes.append("SMTP_FROM 仍是預設的 no-reply@localhost")
+        if self.SMTP_HOST and self.RESEND_API_KEY:
+            notes.append("RESEND_API_KEY 與 SMTP_HOST 都已設定：通知信經 Resend 寄出，SMTP 設定不會使用")
         return notes
 
     @property

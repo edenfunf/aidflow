@@ -26,6 +26,7 @@ from app.schemas.case import (
     CommunityConfirmRequest,
     EmicInfo,
     EmicUpdateRequest,
+    MergeRequest,
     NearbyCase,
     ReopenRequest,
     ReviewRequest,
@@ -33,7 +34,7 @@ from app.schemas.case import (
     UpdateRequest,
 )
 from app.schemas.base import RequestModel
-from app.schemas.report import PhotoItem, ReportInternal
+from app.schemas.report import LocateRequest, PhotoItem, ReportInternal
 from app.services import (
     case_service,
     cluster_service,
@@ -44,6 +45,7 @@ from app.services import (
     report_service,
 )
 from app.services.case_service import CaseActionError
+from app.domain.categories import are_similar
 from app.utils import pii_audit
 
 router = APIRouter(prefix="/v1", tags=["cases"])
@@ -52,7 +54,7 @@ router = APIRouter(prefix="/v1", tags=["cases"])
 @router.get("/platforms/{platform_id}/cases", response_model=CaseListResponse, summary="Case queue")
 def list_cases(
     platform_id: uuid.UUID,
-    phase: str | None = Query(default=None, description="pending | active | community | queued | done | open"),
+    phase: str | None = Query(default=None, description="pending | active | community | queued | done | open | all"),
     status_filter: str | None = Query(default=None, alias="status", description="comma separated statuses"),
     track: str | None = Query(default=None, description="emic | community"),
     category: str | None = None,
@@ -63,7 +65,7 @@ def list_cases(
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
-    _: Principal = Depends(require(Perm.view_console)),
+    principal: Principal = Depends(require(Perm.view_console)),
 ) -> CaseListResponse:
     if platform_service.get_platform(db, platform_id) is None:
         raise HTTPException(status_code=404, detail="Platform not found")
@@ -73,7 +75,7 @@ def list_cases(
         phase=phase, track=track, category=category, town=town, severity=severity, since=since, sort=sort,
         limit=limit, offset=offset,
     )
-    return CaseListResponse(items=[CaseItem(**presenters.case_item(c)) for c in rows], total=total, limit=limit, offset=offset)
+    return CaseListResponse(items=[CaseItem(**presenters.case_item(c, precise=principal.can(Perm.view_pii))) for c in rows], total=total, limit=limit, offset=offset)
 
 
 def _transition_targets(case) -> list[str]:
@@ -99,7 +101,7 @@ def _detail(db: Session, case, principal: Principal, request: Request | None = N
     events = case_service.timeline(db, case.id, public_only=False)
     reports = case_service.reports_of(db, case.id)
     show_pii = principal.can(Perm.view_pii)
-    if show_pii and any(presenters.has_pii(r) for r in reports):
+    if show_pii and (any(presenters.has_pii(r) for r in reports) or any(e.helper_contact for e in events)):
         # 個資查閱留存紀錄（含完整地址；同一人持續開著同一案件時每 10 分鐘記一筆）
         if pii_audit.should_record(principal, "case", case.id):
             outbox_service.enqueue_event(db, event_type="pii.viewed", aggregate_id=case.id, payload={
@@ -110,12 +112,15 @@ def _detail(db: Session, case, principal: Principal, request: Request | None = N
             })
             db.commit()
     return CaseDetailResponse(
-        case=CaseItem(**presenters.case_item(case)),
+        case=CaseItem(**presenters.case_item(case, precise=show_pii)),
         reports=[ReportInternal(**presenters.report_internal(r, include_pii=show_pii)) for r in reports],
-        events=[CaseEventItem(**presenters.event_item(e)) for e in events],
-        photos=[_photo_item(db, p) for p in media_service.photos_for_case(db, case.id, public_only=False)],
+        events=[CaseEventItem(**presenters.event_item(e, include_pii=show_pii)) for e in events],
+        photos=[_photo_item(db, p) for p in media_service.photos_for_case(db, case.id, public_only=False)
+                if show_pii or p.public],
         nearby=[NearbyCase(id=c.id, case_number=c.case_number, title=c.title, category=c.category, severity=c.severity,
-                           status=c.status, distance_m=round(d)) for c, d in case_service.nearby_cases(db, case)],
+                           status=c.status, distance_m=round(d),
+                           similar=are_similar(case.category, c.category),
+                           minutes_apart=round(abs((case.created_at - c.created_at).total_seconds()) / 60)) for c, d in (case_service.nearby_cases(db, case) if show_pii else [])],
         reporter_roles=cluster_service.cluster_reporter_breakdown(db, case.cluster_id) if case.cluster_id else {},
         emic=EmicInfo(mode=emic.mode(), field_map=[{"key": k, "label": l, "source": s} for k, l, s in FIELD_MAP],
                       status_suggestions=list(STATUS_SUGGESTIONS)),
@@ -136,6 +141,24 @@ def _respond(db: Session, platform, case, previous: str, ev=None, result: dict |
     return CaseActionResponse(case=CaseItem(**presenters.case_item(case)),
                               event=CaseEventItem(**presenters.event_item(ev)) if ev is not None else None,
                               result=result)
+
+
+@router.post("/cases/{case_id}/merge", response_model=CaseActionResponse, summary="併入鄰近主案")
+def merge_case(case_id: uuid.UUID, payload: MergeRequest, db: Session = Depends(get_db),
+               principal: Principal = Depends(require(Perm.review_cases))) -> CaseActionResponse:
+    source = _require_case(db, case_id)
+    target = _require_case(db, payload.target_id)
+    platform = platform_service.require_platform(db, source.platform_id)
+    try:
+        with case_service.review_guard(source.id), case_service.review_guard(target.id):
+            ev = case_service.merge_cases(db, platform, source, target, actor_name=principal.actor_name)
+            db.commit()
+    except CaseActionError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=exc.message)
+    case_service.after_commit(db, platform, target, previous_status="merged")
+    return CaseActionResponse(case=CaseItem(**presenters.case_item(target)),
+                              event=CaseEventItem(**presenters.event_item(ev)))
 
 
 @router.post("/cases/{case_id}/review", response_model=CaseActionResponse,
@@ -231,6 +254,8 @@ def transition(case_id: uuid.UUID, payload: TransitionRequest, db: Session = Dep
                principal: Principal = Depends(require(Perm.review_cases))) -> CaseActionResponse:
     case = _require_case(db, case_id)
     platform = platform_service.require_platform(db, case.platform_id)
+    if payload.status == "community_submitted":
+        raise HTTPException(status_code=400, detail="民眾協助須提交聯絡資料與處理前後照片")
     if payload.status in ("reported_emic", "pending_review"):
         # 上報 EMIC 走審核點（需 EMIC 案號）；退回審核走 /reopen（需原因）
         raise HTTPException(status_code=400, detail={
@@ -243,6 +268,8 @@ def transition(case_id: uuid.UUID, payload: TransitionRequest, db: Session = Dep
         with case_service.review_guard(case.id):
             case_service.lock_case(db, case)
             previous = case.status
+            if previous in ("community_open", "community_submitted") and payload.status == "closed":
+                raise CaseActionError("請先審核聯絡資料及處理前後照片，再使用確認功能結案")
             ev = case_service.transition(db, case, payload.status, actor_role="operator",
                                          actor_name=principal.actor_name, note=payload.note, public=payload.public)
             return _respond(db, platform, case, previous, ev)
@@ -259,6 +286,8 @@ def add_update(case_id: uuid.UUID, payload: UpdateRequest, db: Session = Depends
                principal: Principal = Depends(require(Perm.review_cases))) -> CaseActionResponse:
     case = _require_case(db, case_id)
     case_service.lock_case(db, case)
+    if case.merged_into_id:
+        raise HTTPException(status_code=409, detail="此案已併案，請更新主案")
     ev = case_service.add_update(db, case, note=payload.note, public=payload.public, actor_name=principal.actor_name)
     db.commit()
     db.refresh(case)
@@ -290,6 +319,9 @@ def upload_case_photo(
     except media_service.UnsupportedMediaError:
         raise HTTPException(status_code=415, detail="僅接受 JPEG / PNG / WebP 照片")
     case = _require_case(db, case_id)
+    case_service.lock_case(db, case)
+    if case.merged_into_id:
+        raise HTTPException(status_code=409, detail="此案已併案，請更新主案")
     photo = media_service.save_photo(db, platform_id=case.platform_id, photo=prepared, case=case, kind=kind,
                                      source="agency", caption=caption, actor=actor)
     return _photo_item(db, photo)
@@ -305,11 +337,13 @@ def _require_photo(db: Session, photo_id: uuid.UUID):
 
 @router.get("/photos/{photo_id}/file", summary="照片檔案（需登入；公開網址已不提供的照片由此讀取）", tags=["photos"])
 def get_photo_file(photo_id: uuid.UUID, db: Session = Depends(get_db),
-                   _: Principal = Depends(require(Perm.view_console))) -> FileResponse:
+                   principal: Principal = Depends(require(Perm.view_console))) -> FileResponse:
     """The anonymous URL stops serving a photo once its report is rejected, its
     case dismissed or its platform unpublished. Staff still need to see it:
     the console fetches this route with the bearer token."""
     photo = _require_photo(db, photo_id)
+    if not photo.public and not principal.can(Perm.view_pii):
+        raise HTTPException(status_code=403, detail="僅限有權限的承辦人員查閱")
     path = media_service.file_for(photo)
     if path is None:
         raise HTTPException(status_code=404, detail="Photo not found")
@@ -342,6 +376,23 @@ def get_report(report_id: uuid.UUID, request: Request, db: Session = Depends(get
         "report": ReportInternal(**presenters.report_internal(report, include_pii=show_pii)),
         "photos": [_photo_item(db, p) for p in media_service.photos_for_report(db, report.id)],
     }
+
+
+@router.post("/reports/{report_id}/locate", response_model=ReportInternal,
+             summary="替沒有定位的通報補上位置，並歸到災點", tags=["reports"])
+def locate_report(report_id: uuid.UUID, payload: LocateRequest, db: Session = Depends(get_db),
+                  principal: Principal = Depends(require(Perm.review_cases))) -> ReportInternal:
+    report = report_service.get_report(db, report_id)
+    platform = platform_service.get_platform(db, report.platform_id) if report else None
+    if report is None or platform is None:
+        raise HTTPException(status_code=404, detail="Report not found")
+    try:
+        report, _ = report_service.locate_report(db, platform, report, lat=payload.lat, lon=payload.lon,
+                                                 actor=principal.actor_name)
+    except report_service.AlreadyLocatedError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=exc.message)
+    return ReportInternal(**presenters.report_internal(report, include_pii=False))
 
 
 class RejectRequest(RequestModel):

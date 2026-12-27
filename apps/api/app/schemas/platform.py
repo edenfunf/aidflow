@@ -50,6 +50,48 @@ class PlatformMapView(RequestModel):
     zoom: int = Field(default=10, ge=3, le=18)
 
 
+class PublicOption(BaseModel):
+    key: str
+    label: str
+
+
+class PublicCategory(PublicOption):
+    default_severity: str
+
+
+class PublicClusterPolicy(BaseModel):
+    required_unique_reporters: int | None
+    radius_meters: int | None
+    time_window_minutes: int | None
+
+
+class PublicPlatform(BaseModel):
+    """Allowlist for anonymous access. Private configuration stays server-side."""
+    id: uuid.UUID
+    slug: str
+    name: str
+    status: str
+    county: str | None
+    towns: list[str]
+    hazards: list[str]
+    hazard_labels: list[str]
+    primary_hazard: str | None
+    report_categories: list[PublicCategory]
+    reporter_roles: list[PublicOption]
+    modules: list[str]
+    layers: list[str]
+    map: PlatformMapView
+    cluster_policy: PublicClusterPolicy
+    contacts: list[PlatformContact]
+    published_at: datetime | None
+    email_notifications: bool
+
+
+class PublicPlatformList(BaseModel):
+    items: list[PublicPlatform]
+    total: int
+
+
 class PlatformConfigurationInput(RequestModel):
     """The only ``configuration`` keys a console client may set. Everything
     else in that document is managed by the server (demo markers, hazard
