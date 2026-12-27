@@ -3,10 +3,13 @@ against representative payloads (shapes per the published docs / probed
 responses). No network."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 import httpx
 import pytest
 
-from app.connectors import ardswc, base, cwa, moi_population, taipower, tdx, wra
+from app.connectors import ardswc, base, cwa, moi_population, ncdr, taipower, tdx, wra
+from app.connectors.base import ConnectorError
 from app.core.config import settings
 from app.routers import public
 from app.services import official_data_service
@@ -126,17 +129,22 @@ def test_layers_are_registered():
 @pytest.fixture
 def ardswc_source(tmp_path, monkeypatch):
     """data.moa.gov.tw does not answer; the alert source answers ``alerts``."""
-    state = {"alerts": httpx.Response(200, json={"errorMessage": "目前無警戒"}), "downloads": 0}
+    state = {"alerts": httpx.Response(200, json={"errorMessage": "目前無警戒"}), "downloads": 0, "feed": httpx.Response(503),
+             "bulletin": httpx.Response(503), "ncdr": []}
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.host == "ls.ardswc.gov.tw":
             return state["alerts"]
+        if request.url.host == "alerts.ncdr.nat.gov.tw":
+            state["ncdr"].append(request.url.path)
+            return state["feed"] if "RssAtomFeed" in request.url.path else state["bulletin"]
         state["downloads"] += 1
         raise httpx.ConnectTimeout("no route", request=request)
 
     monkeypatch.setattr(base, "_transport", httpx.MockTransport(handler))
     monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path / "media"))
     monkeypatch.setattr(ardswc, "_shape_cache", {})
+    monkeypatch.setattr(ncdr, "_bulletin_cache", None)
     return state
 
 
@@ -181,3 +189,94 @@ def test_missing_alerts_are_said_and_never_read_as_no_alert(ardswc_source, answe
 def test_without_a_bundled_copy_the_failure_is_reported(ardswc_source, tmp_path, monkeypatch):
     monkeypatch.setattr(ardswc, "BUNDLED_DIR", tmp_path / "none")
     assert official_data_service._fetch_layer("debris_flow", "南投縣", [])["status"] == "unavailable"
+
+
+# ══ NCDR stand-in for the alerts (structure of the real bulletins of 2026-10-22…24) ══
+_TW = timezone(timedelta(hours=8))
+_NOW = datetime(2026, 10, 24, 8, 0, tzinfo=_TW)
+
+
+def _info(county, colour, streams="", zones="", *, clear=False, expires=_NOW + timedelta(hours=3), areas=()):
+    kind, severity = ("AllClear", "Unknown") if clear else ("Evacuate", "Extreme") if colour == "紅色" else ("Prepare", "Moderate")
+    headline = f"{county}解除土石流{colour}警戒" if clear else f"{county}土石流及大規模崩塌{colour}警戒"
+    params = {"severity_level": f"{colour}警戒", "alert_color": colour, "debrisID": streams, "LandslideID": zones}
+    return (f"<info><event>土石流及大規模崩塌</event><responseType>{kind}</responseType><severity>{severity}</severity>"
+            f"<expires>{expires.isoformat()}</expires><headline>{headline}</headline>"
+            + "".join(f"<parameter><valueName>{k}</valueName><value>{v}</value></parameter>" for k, v in params.items())
+            + "".join(f"<area><areaDesc>{a}</areaDesc></area>" for a in (areas or (f"{county}仁愛鄉親愛村",))) + "</info>")
+
+
+def _bulletin(*infos, sent=_NOW, status="Actual", msg="Alert"):
+    return (f'<?xml version="1.0" encoding="utf-8"?><alert xmlns="urn:oasis:names:tc:emergency:cap:1.2"><status>{status}</status>'
+            f"<sent>{sent.isoformat()}</sent><msgType>{msg}</msgType>{''.join(infos)}</alert>")
+
+
+def _feed(*entries):
+    body = "".join(f'<entry><updated>{at}</updated><link rel="alternate" href="{href}"/><cap:status>{status}</cap:status></entry>'
+                   for at, href, status in entries)
+    return ('<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom" '
+            f'xmlns:cap="urn:oasis:names:tc:emergency:cap:1.1">{body}</feed>')
+
+
+def test_bulletin_levels_all_clear_and_expiry():
+    rows = ncdr.map_debris_bulletin(_bulletin(
+        _info("南投縣", "紅色", "投縣DF001"), _info("南投縣", "黃色", "投縣DF002,投縣DF003", "投縣LL001"),
+        _info("新竹縣", "黃色", clear=True)), now=_NOW)
+    streams, zones = ardswc.index_alerts(rows)
+    assert {k: v["alert"] for k, v in streams.items()} == {"投縣DF001": "red", "投縣DF002": "yellow", "投縣DF003": "yellow"}
+    assert zones["投縣LL001"]["alert"] == "yellow" and {r["County"] for r in rows} == {"南投縣"}
+    text = _bulletin(_info("南投縣", "黃色", "投縣DF001", expires=_NOW))
+    assert ncdr.map_debris_bulletin(text, now=_NOW + timedelta(minutes=30))  # the next one is only late
+    assert ncdr.map_debris_bulletin(text, now=_NOW + timedelta(hours=2)) == []
+
+
+def test_bulletin_without_numbers_still_marks_the_townships():
+    rows = ncdr.map_debris_bulletin(_bulletin(_info("南投縣", "紅色", areas=("南投縣仁愛鄉親愛村", "南投縣信義鄉神木村"))), now=_NOW)
+    points = ardswc.map_alert_points(rows, "南投縣")
+    assert {p["properties"]["town"] for p in points} == {"仁愛鄉", "信義鄉"} and all(p["properties"]["alert"] == "red" for p in points)
+
+
+@pytest.mark.parametrize("text", [
+    "<html>", _bulletin(), _bulletin(_info("南投縣", "紅色", "投縣DF001"), status="Exercise"),
+    _bulletin(_info("南投縣", "紅色", "投縣DF001"), msg="Cancel"),
+    '<!DOCTYPE a [<!ENTITY x "y">]><alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">&x;</alert>',
+])
+def test_unusable_bulletin_is_an_error_not_an_empty_answer(text):
+    with pytest.raises(ConnectorError):
+        ncdr.map_debris_bulletin(text, now=_NOW)
+
+
+def test_newest_real_bulletin_is_chosen_whatever_the_order():
+    b = "https://alerts.ncdr.nat.gov.tw/Capstorage/"
+    feed = _feed(("2026-10-24T06:30:00+08:00", b + "1.cap", "Actual"), ("2026-10-24T09:30:00+08:00", b + "2.cap", "Actual"),
+                 ("2026-10-24T07:30:00+08:00", b + "3.cap", "Actual"), ("2026-10-24T10:00:00+08:00", b + "4.cap", "Exercise"))
+    assert ncdr.latest_bulletin_url(feed) == b + "2.cap"
+    assert ncdr.latest_bulletin_url(_feed()) is None
+    with pytest.raises(ConnectorError):
+        ncdr.latest_bulletin_url("<WarningMessage><Warning>限制存取間隔時間為3秒</Warning></WarningMessage>")
+
+
+def test_ncdr_stands_in_when_the_alert_api_refuses(ardswc_source):
+    ardswc_source["alerts"] = httpx.Response(403)
+    now = datetime.now(_TW)
+    ardswc_source["feed"] = httpx.Response(200, text=_feed((now.isoformat(), "https://alerts.ncdr.nat.gov.tw/Capstorage/x.cap", "Actual")))
+    ardswc_source["bulletin"] = httpx.Response(200, text=_bulletin(
+        _info("南投縣", "紅色", "投縣DF001", expires=now + timedelta(hours=3)), sent=now))
+    value = official_data_service._fetch_layer("debris_flow", "南投縣", [])
+    assert value["status"] == "ok" and value["detail"] is None and "國家災害防救科技中心" in value["attribution"]
+    red = {f["properties"]["debris_no"] for f in value["features"] if f["properties"].get("alert") == "red"}
+    assert red == {"投縣DF001"}
+    # the second layer reuses the answer: the feed refuses two requests within 3 seconds
+    assert official_data_service._fetch_layer("landslide_zone", "南投縣", [])["detail"] is None
+    assert len(ardswc_source["ncdr"]) == 2
+
+
+def test_ncdr_is_not_asked_while_the_alert_api_answers(ardswc_source):
+    assert ardswc.fetch_debris_flow("南投縣").note is None and ardswc_source["ncdr"] == []
+
+
+def test_a_bulletin_address_on_another_host_is_refused(ardswc_source):
+    ardswc_source["alerts"] = httpx.Response(403)
+    ardswc_source["feed"] = httpx.Response(200, text=_feed(("2026-10-24T06:30:00+08:00", "https://169.254.169.254/x.cap", "Actual")))
+    assert ardswc.fetch_debris_flow("南投縣").note == ardswc.ALERTS_UNAVAILABLE
+    assert len(ardswc_source["ncdr"]) == 1

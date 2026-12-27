@@ -74,6 +74,7 @@ services:
       WRA_API_BASE: ${WRA_API_BASE:-https://opendata.wra.gov.tw/api/v2}
       NANTOU_CKAN_BASE: ${NANTOU_CKAN_BASE:-https://data.nantou.gov.tw/api/3/action}
       ARDSWC_ALERT_URL: ${ARDSWC_ALERT_URL:-https://ls.ardswc.gov.tw/api/LandSlideAlertOpenData}
+      NCDR_DEBRIS_FEED_URL: ${NCDR_DEBRIS_FEED_URL-https://alerts.ncdr.nat.gov.tw/RssAtomFeed.ashx?AlertType=9}
       OFFICIAL_FILE_CACHE_DAYS: ${OFFICIAL_FILE_CACHE_DAYS:-7}
       OFFICIAL_DATA_CACHE_SECONDS: ${OFFICIAL_DATA_CACHE_SECONDS:-300}
       OFFICIAL_DATA_TIMEOUT_SECONDS: ${OFFICIAL_DATA_TIMEOUT_SECONDS:-12}

@@ -7,6 +7,8 @@ Sources (all public, no key):
       (the documented 246.ardswc.gov.tw/webService/GetAlertData.ashx now
        redirects here). Fields: AlertType D=土石流 / L=大規模崩塌, DebrisNo,
        LandslideID / LSNo, County, Town, Vill, AlertLevel y|r, LastUpdateDate.
+  - the same alerts from the NCDR public feed, when the API above refuses this
+      host (measured 2026-12-28: HTTP 403 from Singapore)
   - potential streams  (data.gov.tw 176524, SHP, TWD97 TM2) — 1,753 polylines
   - impact ranges      (data.gov.tw 176526, SHP, TWD97 TM2) — polygons + overflow point
   - landslide zones    (data.gov.tw 176527, SHP, TWD97 TM2) — 94 polygons
@@ -31,6 +33,7 @@ import zipfile
 import zlib
 from pathlib import Path
 
+from app.connectors import ncdr
 from app.connectors.base import (
     ConnectorError,
     check_zip,
@@ -50,7 +53,7 @@ logger = logging.getLogger("aidflow.ardswc")
 
 SOURCE = "ardswc"
 HOMEPAGE = "https://246.ardswc.gov.tw/"
-ATTRIBUTION = "農業部農村發展及水土保持署 土石流及大規模崩塌防災資訊網（政府資料開放授權條款）"
+ATTRIBUTION = "農業部農村發展及水土保持署 土石流及大規模崩塌防災資訊網（政府資料開放授權條款）；警戒備援：國家災害防救科技中心 民生示警公開資料平台"
 
 RISK_SEVERITY = {"高": "high", "中": "medium", "低": "low", "持續觀察": "low"}
 ALERT_LEVEL = {"r": "red", "y": "yellow"}
@@ -87,8 +90,9 @@ def index_alerts(rows: list[dict]) -> tuple[dict[str, dict], dict[str, dict]]:
                "county": r.get("County"), "town": r.get("Town"), "vill": r.get("Vill")}
         if str(r.get("AlertType") or "").upper() == "L":
             for key in (r.get("LSNo"), r.get("LandslideID")):
-                if key and key != "-":
-                    by_zone[str(key).strip()] = rec
+                key = str(key or "").strip()
+                if key and key != "-" and (key not in by_zone or (level == "red" and by_zone[key]["alert"] != "red")):
+                    by_zone[key] = rec
         else:
             key = str(r.get("DebrisNo") or "").strip()
             if key and key != "-":
@@ -418,7 +422,13 @@ def _alerts_safe() -> tuple[list[dict], str | None]:
     try:
         return fetch_alerts(), None
     except ConnectorError as exc:
-        logger.warning("debris-flow alerts unavailable: %s", log_safe(exc.reason))
+        reason = exc.reason
+    try:
+        rows = ncdr.fetch_debris_alerts()
+        logger.info("debris-flow alerts taken from NCDR (ARDSWC: %s)", log_safe(reason))
+        return rows, None
+    except ConnectorError as exc:
+        logger.warning("debris-flow alerts unavailable: %s; NCDR: %s", log_safe(reason), log_safe(exc.reason))
         return [], ALERTS_UNAVAILABLE
 
 

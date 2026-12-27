@@ -30,7 +30,7 @@
   `docker pull` 卡住或逾時時，先看防火牆紀錄中被擋的主機名稱。無法放行時，改用機關內部的映像檔快取
   （Docker daemon 的 `registry-mirrors`），或在可連外的主機建置後以 `docker save`／`docker load` 搬入。
 - 官方資料：`opendata.cwa.gov.tw`、`cwaopendata.s3.ap-northeast-1.amazonaws.com`、`opendata.wra.gov.tw`、`data.nantou.gov.tw`、
-  `opdadm.moi.gov.tw`、`ls.ardswc.gov.tw`、`data.moa.gov.tw`、`tdx.transportdata.tw`、`www.ris.gov.tw`、`service.taipower.com.tw`。
+  `opdadm.moi.gov.tw`、`ls.ardswc.gov.tw`、`alerts.ncdr.nat.gov.tw`、`data.moa.gov.tw`、`tdx.transportdata.tw`、`www.ris.gov.tw`、`service.taipower.com.tw`。
 - 選用：`api.line.me`（LINE）、郵件伺服器、EMIC 端點、自動憑證的 ACME 服務（Let's Encrypt 等）。
 - **使用者的瀏覽器**會直接連到地圖服務，清單見 [SECURITY_AND_LIMITATIONS.md](../SECURITY_AND_LIMITATIONS.md) 的「第三方連線」。
 

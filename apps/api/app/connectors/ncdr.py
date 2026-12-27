@@ -5,14 +5,24 @@ CAP. Feed access requires a platform membership, so the live URL is supplied
 through ``NCDR_CAP_FEED_URL``; without it the layer is reported as disabled.
 The CAP mapper accepts JSON (one alert or a list) or CAP XML and is tested
 offline.
+
+Separate from that, the platform's *public* Atom feed (no membership) lists the
+debris-flow bulletins. ``fetch_debris_alerts`` reads the newest one: the
+stand-in for the ARDSWC alert API where that API refuses the host.
 """
 from __future__ import annotations
+
+import re
+import threading
+import time
+from datetime import datetime, timedelta, timezone
 
 import defusedxml.ElementTree as ET
 
 from app.connectors.base import (
     ConnectorDisabled,
     ConnectorError,
+    checked_url,
     feature,
     http_get,
     matches_county,
@@ -148,6 +158,112 @@ def fetch_cap(county: str | None) -> list[dict]:
     if "json" in ctype:
         return map_cap(resp.json(), county)
     return map_cap(parse_cap_xml(resp.text), county)
+
+
+# ── debris-flow bulletins (public feed) ──────────────────────────────────
+# Every bulletin is the complete national picture (all counties, streams listed
+# by number), re-issued every three to six hours while anything is in force and
+# closed by an "AllClear" one. So the newest bulletin is the whole answer.
+_ATOM = "{http://www.w3.org/2005/Atom}"
+_FEED_CAP = "{urn:oasis:names:tc:emergency:cap:1.1}"
+_MAX_FEED_BYTES = 4 * 1024 * 1024
+# A bulletin that has just expired is normally replaced a little late: keep it
+# this long, rather than show "no alert" in the gap.
+_EXPIRY_GRACE = timedelta(hours=1)
+# The feed answers 429 to a second request within 3 seconds, and two map layers
+# need it: one answer serves both.
+_BULLETIN_CACHE_SECONDS = 60
+_bulletin_cache: tuple[float, list[dict]] | None = None
+_bulletin_lock = threading.Lock()
+_AREA_RE = re.compile(r"^(\S{2}[縣市])(\S{1,3}?[鄉鎮市區])?(\S*)$")
+
+
+def _when(text: str | None) -> datetime:
+    try:
+        at = datetime.fromisoformat((text or "").strip())
+    except ValueError as exc:
+        raise ConnectorError("警戒通報的時間格式不符") from exc
+    return at if at.tzinfo else at.replace(tzinfo=timezone(timedelta(hours=8)))
+
+
+def _parse(text: str):
+    try:
+        return ET.fromstring(text)
+    except (ET.ParseError, ValueError) as exc:
+        raise ConnectorError("警戒通報不是有效的 XML") from exc
+
+
+def latest_bulletin_url(feed: str) -> str | None:
+    """The newest real bulletin in the feed (exercises and tests are skipped)."""
+    root = _parse(feed)
+    if root.tag != f"{_ATOM}feed":
+        raise ConnectorError("警戒通報清單格式不符")
+    found = []
+    for entry in root.findall(f"{_ATOM}entry"):
+        link = entry.find(f"{_ATOM}link")
+        if (entry.findtext(f"{_FEED_CAP}status") or "Actual").strip() != "Actual" or link is None or not link.get("href"):
+            continue
+        found.append((_when(entry.findtext(f"{_ATOM}updated")), link.get("href")))
+    return max(found)[1] if found else None
+
+
+def map_debris_bulletin(text: str, now: datetime | None = None) -> list[dict]:
+    """CAP bulletin → rows in the shape of the ARDSWC alert API."""
+    root = _parse(text)
+
+    def t(el, name: str) -> str:
+        return (el.findtext(f"cap:{name}", namespaces=_NS) or "").strip()
+
+    if not root.tag.endswith("}alert") or t(root, "status") != "Actual" or t(root, "msgType") not in ("Alert", "Update"):
+        raise ConnectorError("警戒通報格式不符")
+    infos = root.findall("cap:info", _NS)
+    if not infos:
+        raise ConnectorError("警戒通報沒有內容")
+    now = now or datetime.now(timezone.utc)
+    issued = _when(t(root, "sent")).strftime("%Y-%m-%d %H:%M")
+    rows: list[dict] = []
+    for info in infos:
+        # a cancellation still says "黃色警戒" in its level fields
+        if t(info, "responseType") == "AllClear" or "解除" in t(info, "headline"):
+            continue
+        if _when(t(info, "expires")) + _EXPIRY_GRACE < now:
+            continue
+        params = {t(p, "valueName"): t(p, "value") for p in info.findall("cap:parameter", _NS)}
+        level = params.get("severity_level") or params.get("alert_color") or t(info, "headline")
+        red = "紅" in level or t(info, "severity") == "Extreme"
+        areas = [t(a, "areaDesc") for a in info.findall("cap:area", _NS)]
+        places = [m.groups() for m in map(_AREA_RE.match, areas) if m]
+        base = {"County": places[0][0] if places else t(info, "headline")[:3], "AlertLevel": "r" if red else "y",
+                "LastUpdateDate": issued}
+        streams = [x.strip() for x in params.get("debrisID", "").split(",") if x.strip()]
+        zones = [x.strip() for x in params.get("LandslideID", "").split(",") if x.strip()]
+        rows += [{**base, "AlertType": "D", "DebrisNo": no} for no in streams]
+        rows += [{**base, "AlertType": "L", "LSNo": no} for no in zones]
+        if not streams and not zones:
+            # no numbers given: the alert still has to show, at its townships
+            rows += [{**base, "AlertType": "D", "DebrisNo": "".join(p for p in place if p), "County": place[0],
+                      "Town": place[1], "Vill": place[2] or None} for place in places]
+    return rows
+
+
+def fetch_debris_alerts() -> list[dict]:
+    """Debris-flow / landslide alerts in force, from the public NCDR feed."""
+    global _bulletin_cache
+    url = settings.NCDR_DEBRIS_FEED_URL
+    if not url:
+        raise ConnectorError("未設定警戒備援來源")
+    with _bulletin_lock:
+        if _bulletin_cache and time.monotonic() < _bulletin_cache[0]:
+            return _bulletin_cache[1]
+        host = checked_url(url).host
+        latest = latest_bulletin_url(http_get(url, timeout=20, max_bytes=_MAX_FEED_BYTES).text)
+        rows: list[dict] = []
+        if latest:
+            # the address comes out of the feed: only the platform's own host
+            checked_url(latest, allowed_hosts=[host])
+            rows = map_debris_bulletin(http_get(latest, timeout=20, max_bytes=_MAX_FEED_BYTES).text)
+        _bulletin_cache = (time.monotonic() + _BULLETIN_CACHE_SECONDS, rows)
+        return rows
 
 
 SAMPLE_CAP: dict = {

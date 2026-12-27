@@ -173,6 +173,9 @@ class Settings(BaseSettings):
     # NCDR 民生示警公開資料平台 (CAP). The feed requires platform membership;
     # set the CAP JSON/XML feed URL you are entitled to. Empty => unavailable.
     NCDR_CAP_FEED_URL: str = ""
+    # Public Atom feed of debris-flow bulletins (no membership): used when
+    # ARDSWC_ALERT_URL does not answer this host. Empty = no stand-in.
+    NCDR_DEBRIS_FEED_URL: str = "https://alerts.ncdr.nat.gov.tw/RssAtomFeed.ashx?AlertType=9"
 
     # ── 對外連線（政府開放資料、LINE、EMIC）共同規則 ─────────────────────
     # 一律 https、憑證與主機名稱驗證；開發環境才允許連到本機的 http 模擬服務。
@@ -273,7 +276,7 @@ class Settings(BaseSettings):
     OUTBOUND_URL_SETTINGS: ClassVar[tuple[str, ...]] = (
         "CWA_API_BASE", "CWA_FILE_API_BASE", "WRA_API_BASE", "NANTOU_CKAN_BASE", "MOI_SHELTER_CSV_URL",
         "ARDSWC_ALERT_URL", "ARDSWC_STREAM_SHP_URL", "ARDSWC_IMPACT_SHP_URL", "ARDSWC_LANDSLIDE_SHP_URL",
-        "TDX_API_BASE", "MOI_RIS_API_BASE", "TAIPOWER_OUTAGE_ZIP_URL", "NCDR_CAP_FEED_URL", "EMIC_SUBMIT_URL",
+        "TDX_API_BASE", "MOI_RIS_API_BASE", "TAIPOWER_OUTAGE_ZIP_URL", "NCDR_CAP_FEED_URL", "NCDR_DEBRIS_FEED_URL", "EMIC_SUBMIT_URL",
         "RESEND_API_URL",
     )
 
