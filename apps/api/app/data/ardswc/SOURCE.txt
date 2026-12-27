@@ -1,0 +1,10 @@
+農業部農村發展及水土保持署 年度圖資（115 年版），依「政府資料開放授權條款－第 1 版」使用，內容未修改。
+取得日期：2026-12-28
+
+ardswc-streams.zip    土石流潛勢溪流（1,753 條）      https://data.gov.tw/dataset/176524  原檔 debrisstream1753_20260126_twd97.zip
+ardswc-impact.zip     土石流潛勢溪流影響範圍          https://data.gov.tw/dataset/176526  原檔 debris1753_20260126_twd97.zip
+ardswc-landslide.zip  大規模崩塌警戒發布區（94 處）   https://data.gov.tw/dataset/176527  原檔 115年_94處警戒發布區潛勢範圍_TWD97_UTF8.zip
+
+用途：主機連不到 data.moa.gov.tw 時的備援。連得到時一律使用線上下載的版本。
+更新：該署每年年初公告新版。下載三個檔案，以相同檔名覆蓋，更新本檔與
+app/connectors/ardswc.py 的 BUNDLED_YEAR，再執行 pytest。

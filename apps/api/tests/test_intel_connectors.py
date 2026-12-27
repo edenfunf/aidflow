@@ -3,7 +3,13 @@ against representative payloads (shapes per the published docs / probed
 responses). No network."""
 from __future__ import annotations
 
-from app.connectors import ardswc, cwa, moi_population, taipower, tdx, wra
+import httpx
+import pytest
+
+from app.connectors import ardswc, base, cwa, moi_population, taipower, tdx, wra
+from app.core.config import settings
+from app.routers import public
+from app.services import official_data_service
 
 
 def test_ardswc_alert_index_and_streams():
@@ -114,3 +120,64 @@ def test_layers_are_registered():
         assert key in ods.OFFICIAL_LAYERS and registry.layer_by_key(key) is not None
     ids = {c["id"] for c in ods.connector_statuses()}
     assert {"ardswc_connector", "tdx_connector", "moi_population_connector", "taipower_connector"} <= ids
+
+
+# ══ bundled debris-flow survey and the state of the live alerts ══
+@pytest.fixture
+def ardswc_source(tmp_path, monkeypatch):
+    """data.moa.gov.tw does not answer; the alert source answers ``alerts``."""
+    state = {"alerts": httpx.Response(200, json={"errorMessage": "目前無警戒"}), "downloads": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "ls.ardswc.gov.tw":
+            return state["alerts"]
+        state["downloads"] += 1
+        raise httpx.ConnectTimeout("no route", request=request)
+
+    monkeypatch.setattr(base, "_transport", httpx.MockTransport(handler))
+    monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path / "media"))
+    monkeypatch.setattr(ardswc, "_shape_cache", {})
+    return state
+
+
+def test_bundled_survey_is_used_when_the_download_site_cannot_be_reached(ardswc_source):
+    feats = ardswc.fetch_debris_flow("南投縣")
+    streams = [f for f in feats if f["properties"]["kind"] == "stream"]
+    assert len(streams) > 200 and any(f["properties"]["kind"] == "impact" for f in feats)
+    # "year" is when each stream was designated: the newest one is the survey year
+    assert max(int(f["properties"]["year"]) for f in streams) == ardswc.BUNDLED_YEAR
+    assert all(120.4 < lon < 121.5 and 23.3 < lat < 24.4 for f in streams for lon, lat in f["coordinates"])
+    assert ardswc.fetch_landslide_zones("南投縣")
+    assert feats.note is None  # the source said there is no alert: nothing to warn about
+    asked = ardswc_source["downloads"]
+    ardswc.fetch_debris_flow("南投縣")
+    assert asked == 3 and ardswc_source["downloads"] == 3  # not retried on every refresh
+
+
+def test_live_alert_is_joined_to_the_bundled_stream(ardswc_source):
+    stream = next(f for f in ardswc.fetch_debris_flow("南投縣") if f["properties"]["kind"] == "stream")
+    no = stream["properties"]["debris_no"]
+    ardswc_source["alerts"] = httpx.Response(200, json=[
+        {"AlertType": "D", "DebrisNo": no, "County": "南投縣", "Town": stream["properties"]["town"], "AlertLevel": "r",
+         "LastUpdateDate": "2026-12-28 12:00"}])
+    hit = [f for f in ardswc.fetch_debris_flow("南投縣") if f["properties"].get("alert") == "red"]
+    assert any(f["properties"]["debris_no"] == no and f["properties"]["severity"] == "critical" for f in hit)
+
+
+@pytest.mark.parametrize("answer", [
+    httpx.Response(503), httpx.Response(200, text="<html>維護中</html>"),
+    httpx.Response(200, json={"errorMessage": "系統錯誤"}), httpx.Response(200, json={}),
+])
+def test_missing_alerts_are_said_and_never_read_as_no_alert(ardswc_source, answer):
+    ardswc_source["alerts"] = answer
+    value = official_data_service._fetch_layer("debris_flow", "南投縣", [])
+    assert value["status"] == "ok" and value["count"] > 200
+    assert value["detail"] == ardswc.ALERTS_UNAVAILABLE
+    assert public._public_layer_view(value)["detail"] == ardswc.ALERTS_UNAVAILABLE  # citizens see it too
+    ardswc_source["alerts"] = httpx.Response(200, json={"errorMessage": "目前無警戒"})
+    assert official_data_service._fetch_layer("debris_flow", "南投縣", [])["detail"] is None
+
+
+def test_without_a_bundled_copy_the_failure_is_reported(ardswc_source, tmp_path, monkeypatch):
+    monkeypatch.setattr(ardswc, "BUNDLED_DIR", tmp_path / "none")
+    assert official_data_service._fetch_layer("debris_flow", "南投縣", [])["status"] == "unavailable"

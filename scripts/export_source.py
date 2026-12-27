@@ -42,7 +42,7 @@ def allowed(name: str, backend: bool) -> bool:
         return True
     if name.startswith("apps/api/"):
         sub = name.removeprefix("apps/api/")
-        return sub in API or (sub.startswith(("app/", "alembic/", "tests/", "scripts/")) and path.suffix == ".py")
+        return sub in API or sub.startswith("app/data/ardswc/") or (sub.startswith(("app/", "alembic/", "tests/", "scripts/")) and path.suffix == ".py")
     if backend:
         return False
     if name.startswith("apps/web/"):

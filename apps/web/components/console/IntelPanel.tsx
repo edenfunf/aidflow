@@ -112,6 +112,10 @@ export default function IntelPanel({ platformId, enabledLayers, cases, selectedC
               </li>
             ))}
           </ul>
+        ) : data.debris_flow?.status !== "ok" || data.debris_flow.detail ? (
+          <div role="status" className="text-xs text-[var(--sev-medium)]">
+            {data.debris_flow?.status === "ok" ? data.debris_flow.detail : "無法確認目前是否有土石流警戒，請至農村發展及水土保持署網站查看。"}
+          </div>
         ) : (
           <div className="text-xs text-[var(--muted)]">
             目前本縣沒有發布中的土石流警戒。潛勢溪流 {streams.length} 條（高風險 {streams.filter((s) => s.properties.risk === "高").length} 條）持續監看。

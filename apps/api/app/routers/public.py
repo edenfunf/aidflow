@@ -30,7 +30,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.connectors import mailer
+from app.connectors import ardswc, mailer
 from app.core.config import settings
 from app.core.http_edge import MAX_COMMUNITY_PHOTOS
 from app.db.database import get_db
@@ -129,6 +129,8 @@ def _clean_text(value: str | None) -> str | None:
 
 def _public_layer_view(item: dict) -> dict:
     """The console keeps the full reason; the public only learns the state."""
+    if item.get("status") == "ok" and item.get("detail") == ardswc.ALERTS_UNAVAILABLE:
+        return item  # a fixed text the reader must see: no alert data is not "no alert"
     return {**item, "detail": _PUBLIC_LAYER_DETAIL.get(str(item.get("status")))}
 
 

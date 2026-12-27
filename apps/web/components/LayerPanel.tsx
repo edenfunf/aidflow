@@ -11,6 +11,10 @@ const INTERNAL_ORDER = ["incident_cases", "report_clusters", "citizen_reports", 
 const CATEGORY_ORDER = ["trapped_people", "road_damage", "landslide", "flooding", "building_damage", "lifeline"];
 const OFFICIAL_ORDER = ["official_alert", "radar", "rainfall", "water", "reservoir", "debris_flow", "landslide_zone", "road_traffic", "population", "power_outage", "shelter", "fire_station"];
 
+// Layers that carry live alerts: when only the alerts are missing, the map must
+// not read as "nothing is under alert".
+const ALERT_LAYERS = ["debris_flow", "landslide_zone"];
+
 export interface LayerPanelProps {
   enabledLayers: string[];
   visible: Record<string, boolean>;
@@ -86,6 +90,9 @@ export default function LayerPanel({ enabledLayers, visible, onToggle, counts = 
             return (
               <div key={k}>
                 <Row keyName={k} on={visible[k] === true} onToggle={() => onToggle(k)} count={data?.count} detail={detail} disabled={st?.status === "disabled"} />
+                {data?.status === "ok" && data.detail && ALERT_LAYERS.includes(k) && (
+                  <div role="status" className="mb-1 ml-6 text-[13px] leading-snug text-[var(--sev-medium)]">{data.detail}</div>
+                )}
                 {unavailable && visible[k] !== false && (
                   <div className="ml-6 -mt-0.5 mb-1 text-[12.5px] leading-snug text-[var(--faint)]">
                     {data?.status === "unavailable" ? "上游暫時無法取得" : "尚未設定資料來源金鑰"}

@@ -450,6 +450,7 @@ def test_shapefile_cache_stays_inside_its_directory(tmp_path, monkeypatch, upstr
 
     # a damaged cache file is removed instead of failing every request for a week
     monkeypatch.setattr(ardswc, "_shape_cache", {})
+    monkeypatch.setattr(ardswc, "BUNDLED_DIR", tmp_path / "no-bundle")
     (cache_dir / "ardswc-impact.zip").write_bytes(b"PK" + b"\x00" * 2000)
     with pytest.raises(ConnectorError):
         ardswc._shapes("impact")

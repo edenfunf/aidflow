@@ -13,7 +13,9 @@ Sources (all public, no key):
 
 The shapefiles are official annual products: they are downloaded once,
 cached on disk for ``OFFICIAL_FILE_CACHE_DAYS`` and converted to WGS84
-GeoFeatures in memory. Alerts are joined by stream / zone number so the map
+GeoFeatures in memory. A host that cannot reach data.moa.gov.tw (measured
+2026-12-28: connections from the hosting site in Singapore time out) uses the copy shipped in
+``app/data/ardswc`` — see SOURCE.txt there for the yearly update. Alerts are joined by stream / zone number so the map
 can show *which* stream is under warning, not just which township.
 """
 from __future__ import annotations
@@ -33,6 +35,7 @@ from app.connectors.base import (
     ConnectorError,
     check_zip,
     feature,
+    NotedFeatures,
     http_get,
     http_get_json,
     matches_county,
@@ -52,6 +55,11 @@ ATTRIBUTION = "農業部農村發展及水土保持署 土石流及大規模崩�
 RISK_SEVERITY = {"高": "high", "中": "medium", "低": "low", "持續觀察": "low"}
 ALERT_LEVEL = {"r": "red", "y": "yellow"}
 
+# the official annual files that ship with the service, and the survey year they are
+BUNDLED_DIR = Path(__file__).resolve().parents[1] / "data" / "ardswc"
+BUNDLED_YEAR = 115
+ALERTS_UNAVAILABLE = "即時紅黃警戒暫時無法取得，圖上只顯示潛勢範圍，不代表目前沒有警戒"
+
 
 def is_live_enabled() -> bool:
     return True
@@ -60,6 +68,8 @@ def is_live_enabled() -> bool:
 # ── alerts ───────────────────────────────────────────────────────────────
 def fetch_alerts() -> list[dict]:
     body = http_get_json(settings.ARDSWC_ALERT_URL, timeout=20)
+    if isinstance(body, dict) and str(body.get("errorMessage") or "").strip() == "目前無警戒":
+        return []  # how the source says "no alert in force" — not a failure
     if not isinstance(body, list):
         raise ConnectorError("警戒資料格式不符")
     return [r for r in body if isinstance(r, dict)]
@@ -89,7 +99,10 @@ def index_alerts(rows: list[dict]) -> tuple[dict[str, dict], dict[str, dict]]:
 
 
 # ── shapefiles (cached on disk, parsed once per process) ─────────────────
+# kind → (monotonic time until which it is used, rows)
 _shape_cache: dict[str, tuple[float, list[dict]]] = {}
+# how long the bundled copy is used before the download is tried again
+_BUNDLED_RETRY_SECONDS = 86400
 _shape_lock = threading.Lock()
 
 
@@ -226,22 +239,42 @@ def _encoding(cpg: bytes) -> str:
 def _shapes(kind: str) -> list[dict]:
     with _shape_lock:
         hit = _shape_cache.get(kind)
-        if hit and time.monotonic() - hit[0] < settings.OFFICIAL_FILE_CACHE_DAYS * 86400:
+        if hit and time.monotonic() < hit[0]:
             return hit[1]
-        data, path, cached = _download(kind)
         try:
-            rows, _ = read_shapefile(data)
-        except ConnectorError:
-            if cached:
-                # a damaged cache file must not stay "the data" until it expires
-                try:
-                    path.unlink(missing_ok=True)
-                except OSError as exc:
-                    logger.warning("could not remove a damaged %s cache file: %s", kind, exc.__class__.__name__)
-            raise
-        _shape_cache[kind] = (time.monotonic(), rows)
+            rows, keep = _current_rows(kind), settings.OFFICIAL_FILE_CACHE_DAYS * 86400
+        except ConnectorError as exc:
+            bundled = _bundled_rows(kind)
+            if bundled is None:
+                raise
+            logger.warning("%s: using the bundled %d survey (%s)", kind, BUNDLED_YEAR, log_safe(exc.reason))
+            rows, keep = bundled, _BUNDLED_RETRY_SECONDS
+        _shape_cache[kind] = (time.monotonic() + keep, rows)
         return rows
 
+
+def _current_rows(kind: str) -> list[dict]:
+    """The survey as published: from the disk cache, or downloaded."""
+    data, path, cached = _download(kind)
+    try:
+        return read_shapefile(data)[0]
+    except ConnectorError:
+        if cached:
+            # a damaged cache file must not stay "the data" until it expires
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("could not remove a damaged %s cache file: %s", kind, exc.__class__.__name__)
+        raise
+
+
+def _bundled_rows(kind: str) -> list[dict] | None:
+    """The copy that ships with the service; None when it is not there."""
+    try:
+        data = (BUNDLED_DIR / _PRODUCTS[kind][1]).read_bytes()
+    except OSError:
+        return None
+    return read_shapefile(data)[0]
 
 
 def _sev(risk: str | None, alert: str | None) -> str:
@@ -378,15 +411,19 @@ def map_alert_points(rows: list[dict], county: str | None) -> list[dict]:
 
 
 # ── live fetchers ────────────────────────────────────────────────────────
-def _alerts_safe() -> list[dict]:
+def _alerts_safe() -> tuple[list[dict], str | None]:
+    """→ (alerts, what to tell the reader when they could not be fetched).
+    The potential map is still valid without live alerts, but a map without
+    them must not read as "nothing is under alert"."""
     try:
-        return fetch_alerts()
-    except ConnectorError:
-        return []  # the potential map is still valid without live alerts
+        return fetch_alerts(), None
+    except ConnectorError as exc:
+        logger.warning("debris-flow alerts unavailable: %s", log_safe(exc.reason))
+        return [], ALERTS_UNAVAILABLE
 
 
 def fetch_debris_flow(county: str | None) -> list[dict]:
-    alerts = _alerts_safe()
+    alerts, note = _alerts_safe()
     by_stream, _ = index_alerts(alerts)
     feats = map_streams(_shapes("streams"), by_stream, county)
     known = {f["properties"]["debris_no"] for f in feats}
@@ -397,12 +434,13 @@ def fetch_debris_flow(county: str | None) -> list[dict]:
         logger.info("debris-flow impact polygons unavailable: %s", log_safe(exc.reason))
     feats += [f for f in map_alert_points(alerts, county)
               if str(f["properties"].get("debris_no")) not in known and not str(f["id"]).endswith(":None")]
-    return feats
+    return NotedFeatures(feats, note)
 
 
 def fetch_landslide_zones(county: str | None) -> list[dict]:
-    _, by_zone = index_alerts(_alerts_safe())
-    return map_landslide_zones(_shapes("landslide"), by_zone, county)
+    alerts, note = _alerts_safe()
+    _, by_zone = index_alerts(alerts)
+    return NotedFeatures(map_landslide_zones(_shapes("landslide"), by_zone, county), note)
 
 
 # representative payloads — tests only

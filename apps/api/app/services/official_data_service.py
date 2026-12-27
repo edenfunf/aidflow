@@ -141,6 +141,8 @@ def _fetch_layer(layer: str, county: str | None, hazards: list[str]) -> dict:
         try:
             got = fn(county)
             features.extend(got)
+            if note := getattr(got, "note", None):
+                details.append(note)
             statuses.append("ok")
             sources.append(cid)
             attribution.append(cdef.attribution)

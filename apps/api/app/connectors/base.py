@@ -269,6 +269,15 @@ def check_zip(archive: Any, *, max_members: int, max_total_bytes: int) -> list:
     return infos
 
 
+class NotedFeatures(list):
+    """Features plus a remark for the reader: the layer is usable, but a part
+    of it could not be fetched. It becomes the layer's ``detail``."""
+
+    def __init__(self, features: Iterable[dict], note: str | None = None) -> None:
+        super().__init__(features)
+        self.note = note
+
+
 def to_float(value: Any) -> float | None:
     if value is None:
         return None
