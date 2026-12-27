@@ -2,7 +2,7 @@
 # multi-arch index digest so every build starts from the same reviewed base.
 # Bump both together: docker buildx imagetools inspect python:<new tag>
 # Python must stay >= 3.11 (fastapi, starlette, pillow and others require it).
-FROM python:3.11.18-slim-trixie@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
+FROM python:3.15.2-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 
 # UVICORN_SERVER_HEADER=false: no "Server: uvicorn" banner whichever way the
 # server is started in this image (the CMD below also passes the flag).
