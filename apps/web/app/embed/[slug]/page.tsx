@@ -31,15 +31,15 @@ export default function EmbedMap() {
   const portal = portalHref(slug);
 
   return (
-    <div className="relative h-screen w-full overflow-hidden bg-[#e9edf1]">
+    <div data-map-container className="relative h-screen w-full overflow-hidden bg-[#e9edf1]">
       {platform ? (
-        <TerrainMap center={platform.map.center} zoom={platform.map.zoom} features={features} officialLayers={official} visible={visible} enabledLayers={layers} onSelect={onSelect} threeD={false} fitToData minimal fitPadding={{ top: 90, bottom: 80, left: 30, right: 30 }} />
+        <TerrainMap publicOverview center={platform.map.center} zoom={platform.map.zoom} features={features} officialLayers={official} visible={visible} enabledLayers={layers} onSelect={onSelect} threeD={false} fitToData minimal fitPadding={{ top: 90, bottom: 80, left: 30, right: 30 }} />
       ) : (
         <Skeleton className="h-full w-full !rounded-none" />
       )}
 
       <div className="pointer-events-none absolute inset-x-2 top-2 z-10 flex items-start justify-between gap-2">
-        <div className="af-hud pointer-events-auto flex items-center gap-2.5 px-3 py-2">
+        <div data-map-overlay className="af-hud pointer-events-auto flex items-center gap-2.5 px-3 py-2">
           <BrandMark size={26} />
           <div className="min-w-0">
             <div className="truncate text-[15px] font-semibold text-[var(--ink)]">{platform?.name || "災情地圖"}</div>

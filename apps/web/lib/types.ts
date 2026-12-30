@@ -354,7 +354,10 @@ export interface MapFeature {
   type: "Feature";
   id: string;
   geometry: { type: "Point"; coordinates: [number, number] };
-  properties: Record<string, any> & { layer: "incident_cases" | "report_clusters" | "citizen_reports" };
+  properties: Record<string, any> & {
+    layer: "incident_cases" | "report_clusters" | "citizen_reports";
+    public_impact_area?: GeoJSON.Polygon;
+  };
 }
 
 export interface MapFeatureCollection {

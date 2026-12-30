@@ -21,14 +21,17 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import * as maplibregl from "maplibre-gl";
 import type { ExpressionSpecification, LayerSpecification, Map as MLMap, StyleSpecification } from "maplibre-gl";
 import type { GeoFeature, LayerResponse, MapFeature } from "@/lib/types";
-import { CATEGORY_LABEL, LAYERS, PHASE_HEX, layerHex } from "@/lib/labels";
-import { pinGroups, pinLabelOffsets } from "@/lib/pinGroups";
+import { CATEGORY_LABEL, LAYERS, layerHex } from "@/lib/labels";
+import { consoleGroup, pinGroups, pinLabelOffsets, reportCaptions } from "@/lib/pinGroups";
 import { clusterPopup, officialPopup, reportPopup } from "@/lib/mapPopups";
 import { popupContent } from "@/lib/popupDom";
 import { BASEMAP_ATTRIBUTION, MAP_LOCALE, TERRAIN_TILES, ZH_LABEL, collapseAttribution, loadStyle } from "@/lib/mapStyle";
 import { categoryShapes } from "@/lib/iconShapes";
 import { svgElement, type SvgNode } from "@/lib/svgDom";
 import { api } from "@/lib/api";
+import { caseDiscProperties, incidentArea } from "@/lib/incidentArea";
+import { atlasLayout } from "@/lib/atlasLayout";
+import IncidentMarkers from "@/components/portal/IncidentMarkers";
 
 export interface TerrainMapProps {
   center: [number, number]; // [lat, lon]
@@ -43,8 +46,9 @@ export interface TerrainMapProps {
   timeCutoff?: number | null; // epoch ms; features created after it are hidden
   threeD?: boolean;
   fitToData?: boolean;
-  /** Keep repeated report labels out of the county overview while retaining the pins. */
+  /** Lay out case and report captions together at every public map scale. */
   publicOverview?: boolean;
+  fitKey?: string;
   /** showcase mode: the camera slowly circles the scene; pauses on interaction */
   orbit?: boolean;
   /** no navigation controls — hero / wall / embedded views */
@@ -116,23 +120,21 @@ function buildInternal(features: MapFeature[], visible: Record<string, boolean>,
     if (!categoryVisible(visible, enabled, p.category_layer)) continue;
     const created = ts(p.created_at || p.first_reported_at);
     if (cutoff && created > cutoff) continue;
-    const color = layerHex(p.category_layer);
     const selected = selectedId === f.id;
     if (p.layer === "incident_cases") {
       const dimmed = govOnly && p.phase !== "active";
       heat.push({ type: "Feature", geometry: f.geometry, properties: { w: p.severity === "critical" ? 1 : p.severity === "high" ? 0.8 : 0.5 } });
       if (!showCases) continue;
-      const n = Math.max(1, Number(p.unique_reporter_count) || 1);
-      const base = { ...p, id: f.id, color, phaseColor: PHASE_HEX[p.phase as keyof typeof PHASE_HEX] || "#667085", n, selected: selected ? 1 : 0, dim: dimmed ? 1 : 0, critical: p.severity === "critical" && p.phase !== "done" ? 1 : 0, pulse: (p.severity === "critical" || p.phase === "pending") && p.phase !== "done" && !dimmed ? 1 : 0 };
+      const base = { ...p, ...caseDiscProperties(f), selected: selected ? 1 : 0, dim: dimmed ? 1 : 0, critical: p.severity === "critical" && p.phase !== "done" ? 1 : 0, pulse: (p.severity === "critical" || p.phase === "pending") && p.phase !== "done" && !dimmed ? 1 : 0 };
       casePts.push({ type: "Feature", geometry: f.geometry, properties: base });
     } else if (p.layer === "report_clusters") {
       heat.push({ type: "Feature", geometry: f.geometry, properties: { w: 0.4 } });
       if (!showClusters || govOnly) continue;
-      clusters.push({ type: "Feature", geometry: f.geometry, properties: { ...p, id: f.id, color, n: p.unique_reporter_count, selected: selected ? 1 : 0 } });
+      clusters.push({ type: "Feature", geometry: f.geometry, properties: { ...p, id: f.id, color: layerHex(p.category_layer), n: p.unique_reporter_count, selected: selected ? 1 : 0 } });
     } else if (p.layer === "citizen_reports") {
       heat.push({ type: "Feature", geometry: f.geometry, properties: { w: 0.3 } });
       if (!showReports || govOnly) continue;
-      reports.push({ type: "Feature", geometry: f.geometry, properties: { ...p, id: f.id, color, selected: selected ? 1 : 0 } });
+      reports.push({ type: "Feature", geometry: f.geometry, properties: { ...p, id: f.id, color: layerHex(p.category_layer), selected: selected ? 1 : 0 } });
     }
   }
   const fc = (features: GeoJSON.Feature[]): GeoJSON.FeatureCollection => ({ type: "FeatureCollection", features });
@@ -195,6 +197,7 @@ function officialToGeoJSON(layer: LayerResponse | undefined, zoom: number): { po
         cols.push({ type: "Feature", geometry: { type: "Polygon", coordinates: [hexagon(lon, lat, footprintM(zoom) * 0.7)] }, properties: { ...p, id: f.id, layer: f.layer, color, height: 80 + mm * 4 } });
         size = 5;
       } else if (f.layer === "official_alert") {
+        label = "官方警戒";
         size = 9;
       } else if (f.layer === "reservoir") {
         color = RESERVOIR_HEX[p.status] || RESERVOIR_HEX.unknown;
@@ -212,6 +215,7 @@ function officialToGeoJSON(layer: LayerResponse | undefined, zoom: number): { po
         label = `${p.town} 停電 ${p.count}`;
       } else if (f.layer === "debris_flow") {
         color = DEBRIS_ALERT_HEX[p.alert] || "#b45309";
+        label = p.alert === "red" ? "土石流紅色警戒" : p.alert === "yellow" ? "土石流黃色警戒" : "土石流潛勢溪流";
         size = 9;
       }
       points.push({ type: "Feature", geometry: { type: "Point", coordinates: [lon, lat] }, properties: { ...p, id: f.id, layer: f.layer, color, size, label, glyph: LAYERS[f.layer]?.glyph || "" } });
@@ -229,6 +233,7 @@ function radarStampEl(map: MLMap): HTMLDivElement {
   if (st.el) return st.el;
   const el = document.createElement("div");
   el.className = "af-radar-stamp";
+  el.dataset.mapOverlay = "";
   map.getContainer().appendChild(el);
   st.el = el;
   return el;
@@ -277,6 +282,7 @@ function radarTick(map: MLMap, now: number): void {
 }
 
 const OFFICIAL_KEYS = ["official_alert", "rainfall", "water", "reservoir", "debris_flow", "landslide_zone", "road_traffic", "population", "power_outage", "shelter", "fire_station"];
+const PUBLIC_ALERT_KEYS = ["official_alert", "power_outage", "debris_flow"];
 const LABELLED_KEYS = ["reservoir", "population", "power_outage", "debris_flow"];
 
 // ── atmosphere: sky + distance fog give the 3D view its depth ──
@@ -298,6 +304,7 @@ const PITCH_3D = 46;
  * terrain pass was filling a 3200-px-wide canvas every frame. 1.25 keeps
  * text crisp enough while cutting fill cost by up to half. */
 const PIXEL_RATIO = typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, 1.25) : 1;
+const CASE_DETAIL_ZOOM = 11.5;
 
 // ── upright pins (DOM markers: always face the camera, tip on the terrain) ──
 const pinMembers = new WeakMap<MLMap, Map<string, Set<string>>>();
@@ -315,20 +322,40 @@ const pinColor = (v: unknown, fallback: string): string => (typeof v === "string
 
 function pinSpec(p: Record<string, any>) {
   const sev = String(p.severity || "medium");
-  const w = sev === "critical" ? 46 : sev === "high" ? 42 : 38;
+  const count = Number(p.caseCount) || 0;
+  const w = count ? 46 : sev === "critical" ? 46 : sev === "high" ? 42 : 38;
   return {
     w,
-    h: Math.round(w * 1.6),
-    n: String(p.n ?? "").slice(0, 4),
+    h: count ? 62 : Math.round(w * 1.6),
+    count, urgent: !!p.critical,
+    n: p.consolePin ? "" : String(p.n ?? "").slice(0, 4),
     color: pinColor(p.color, "#667085"),
     phase: pinColor(p.phaseColor, "#667085"),
     category: String(p.category || "other"),
-    label: String(p.pinLabel || p.category_label || CATEGORY_LABEL[p.category] || "其他"),
+    label: String(p.category_label || CATEGORY_LABEL[p.category] || "其他"),
+    title: String(p.title || ""),
     status: String(p.status_label || ""),
   };
 }
 
 function pinNode(spec: ReturnType<typeof pinSpec>): SVGElement {
+  if (spec.count) {
+    const color = spec.urgent ? "#b42318" : "#065e57";
+    const size = spec.count < 10 ? 17 : spec.count < 100 ? 14 : spec.count < 1000 ? 12 : 10;
+    return svgElement(["svg", { width: spec.w, height: spec.h, viewBox: "0 0 46 62", "aria-hidden": "true" }, [
+      ["path", { d: "M23 40V59", stroke: "#fff", "stroke-width": 4 }],
+      ["path", { d: "M23 40V59", stroke: "#1d2939", "stroke-width": 1.6 }],
+      ["circle", { cx: 23, cy: 59, r: 2.5, fill: "#1d2939", stroke: "#fff", "stroke-width": 1.5 }],
+      ["circle", { class: "af-beacon-ring", cx: 23, cy: 22, r: 20, fill: "white", stroke: color, "stroke-width": 2 }],
+      ["circle", { cx: 23, cy: 22, r: 17.5, fill: color }],
+      ["text", { x: 17.5, y: 22 + size * .34, "font-size": size, "font-weight": 750, fill: "#fff", "text-anchor": "middle" }, [String(spec.count)]],
+      ["text", { x: spec.count < 10 ? 30 : 33, y: 26, "font-size": 10, "font-weight": 700, "text-anchor": "middle", fill: "#fff" }, ["件"]],
+      ...(spec.urgent ? [
+        ["circle", { cx: 39, cy: 7, r: 7.5, fill: color, stroke: "#fff", "stroke-width": 1.5 }],
+        ["text", { x: 39, y: 11, "font-size": 12, "font-weight": 800, fill: "#fff", "text-anchor": "middle" }, ["!"]],
+      ] as SvgNode[] : []),
+    ]]);
+  }
   const icon: SvgNode[] = categoryShapes(spec.category).map((shape) => [shape[0], { ...shape[1] }]);
   return svgElement([
     "svg",
@@ -350,8 +377,10 @@ function pinNode(spec: ReturnType<typeof pinSpec>): SVGElement {
           ["circle", { class: "af-beacon-ring", cx: 20, cy: 18, r: 16, fill: "none", stroke: spec.phase, "stroke-width": 2.4 }],
           ["circle", { cx: 20, cy: 18, r: 13.2, fill: spec.color, stroke: "#fff", "stroke-width": 2.2 }],
           ["g", { transform: "translate(11.5 9.5) scale(0.71)", fill: "none", stroke: "#fff", "stroke-width": 2.2, "stroke-linecap": "round", "stroke-linejoin": "round", color: "#fff" }, icon],
-          ["circle", { cx: 31.5, cy: 6.5, r: 6.4, fill: "#101828", stroke: "#fff", "stroke-width": 1.6 }],
-          ["text", { x: 31.5, y: 9.4, "text-anchor": "middle", "font-size": 8.6, "font-weight": 700, fill: "#fff", "font-family": "inherit" }, [spec.n]],
+          ...(spec.n ? [
+            ["circle", { cx: 31.5, cy: 6.5, r: 6.4, fill: "#101828", stroke: "#fff", "stroke-width": 1.6 }],
+            ["text", { x: 31.5, y: 9.4, "text-anchor": "middle", "font-size": 8.6, "font-weight": 700, fill: "#fff", "font-family": "inherit" }, [spec.n]],
+          ] as SvgNode[] : []),
         ],
       ],
     ],
@@ -363,16 +392,19 @@ function paintPin(el: HTMLElement, p: Record<string, any>): void {
   const spec = pinSpec(p);
   const signature = JSON.stringify(spec);
   if (el.dataset.pin === signature) return;
+  el.setAttribute("aria-label", [spec.count ? spec.title : spec.label, spec.status].filter(Boolean).join("，"));
+  el.title = [spec.title || spec.label, spec.status].filter(Boolean).join(" · ");
+  el.replaceChildren(pinNode(spec));
+  if (spec.count) el.dataset.caseCount = String(spec.count);
+  else delete el.dataset.caseCount;
   const label = document.createElement("span");
   label.className = "af-pin-label";
   label.textContent = spec.label;
-  el.setAttribute("aria-label", [spec.label, spec.status].filter(Boolean).join("，"));
-  el.title = [p.title || spec.label, spec.status].filter(Boolean).join(" · ");
-  el.replaceChildren(pinNode(spec), label);
+  el.append(label);
   el.dataset.pin = signature;
 }
 
-function syncPins(map: MLMap, casePts: GeoJSON.FeatureCollection, groupable: boolean): void {
+function syncPins(map: MLMap, casePts: GeoJSON.FeatureCollection, groupable: boolean, publicOverview: boolean): void {
   let store = pinStore.get(map);
   if (!store) {
     store = new Map();
@@ -389,15 +421,11 @@ function syncPins(map: MLMap, casePts: GeoJSON.FeatureCollection, groupable: boo
   ) : casePts.features.map((f) => [f]);
   for (const group of groups) {
     const f = group[0];
-    const p: Record<string, any> = { ...f.properties };
+    const p: Record<string, any> = { ...f.properties, consolePin: groupable && !publicOverview };
     if (group.length > 1) {
       const ids = new Set(group.map((row) => String(row.properties?.id)));
       for (const key of ids) members.set(key, ids);
-      const multiple = group.some((row) => row.properties?.category !== p.category);
-      p.pinLabel = (p.category_label || CATEGORY_LABEL[p.category] || "其他") + (multiple ? "等 " : " ") + group.length + " 件";
-      p.status_label = "點選查看各案";
-      p.title = p.pinLabel;
-      p.n = group.length;
+      Object.assign(p, consoleGroup(group));
     }
     const id = String(p.id);
     seen.add(id);
@@ -457,6 +485,7 @@ function TerrainMapImpl({
   threeD = true,
   fitToData = false,
   publicOverview = false,
+  fitKey = "default",
   orbit = false,
   minimal = false,
   padLeft = 0,
@@ -472,7 +501,7 @@ function TerrainMapImpl({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MLMap | null>(null);
   const readyRef = useRef(false);
-  const fittedRef = useRef(false);
+  const fittedRef = useRef<string | null>(null);
   const popupRef = useRef<maplibregl.Popup | null>(null);
   const rafRef = useRef<number | null>(null);
   const groupRef = useRef(onGroup);
@@ -486,7 +515,19 @@ function TerrainMapImpl({
 
   const [zoomBucket, setZoomBucket] = useState(zoom);
   const [ready, setReady] = useState(false);
-  const built = useMemo(() => buildInternal(features, visible, enabledLayers, timeCutoff, selectedId, zoomBucket), [features, visible, enabledLayers, timeCutoff, selectedId, zoomBucket]);
+  const overview = publicOverview && !!onGroup;
+  // The console also has grouped HTML pins. Their labels and report
+  // captions must share one collision layout rather than two renderers.
+  const layoutCaptions = publicOverview || !!onGroup;
+  const area = useMemo(() => overview && selectedId
+    ? incidentArea(features.find(row => row.id === selectedId))
+    : null, [overview, features, selectedId]);
+  const built = useMemo(() => {
+    if (overview && !visible.heatmap) return { casePts: EMPTY, reports: EMPTY, clusters: EMPTY, heat: EMPTY };
+    const data = buildInternal(features, visible, enabledLayers, timeCutoff, selectedId, zoomBucket);
+    if (overview) return { casePts: EMPTY, reports: EMPTY, clusters: EMPTY, heat: data.heat };
+    return data;
+  }, [features, visible, enabledLayers, timeCutoff, selectedId, zoomBucket, overview]);
   // ── init ────────────────────────────────────────────────────────────
   // the hero card covers the left of the viewport: tell the camera to ignore
   // that strip so the subject stays in the visible half at any window width
@@ -520,7 +561,7 @@ function TerrainMapImpl({
       attributionControl: false,
       canvasContextAttributes: { antialias: false },
     });
-    map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: BASEMAP_ATTRIBUTION }), "bottom-right");
+    map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: BASEMAP_ATTRIBUTION }), overview ? "bottom-left" : "bottom-right");
     if (!minimal) map.addControl(new maplibregl.NavigationControl({ visualizePitch: true, showCompass: true }), "bottom-right");
     mapRef.current = map;
     if (padLeft > 0) map.setPadding({ top: 0, right: 0, bottom: 0, left: padLeft });
@@ -541,7 +582,7 @@ function TerrainMapImpl({
       if (!firstSymbol) font = ["Noto Sans Regular"];
 
       map.addSource("terrain", { type: "raster-dem", tiles: [TERRAIN_TILES], tileSize: 256, encoding: "terrarium", maxzoom: 15, attribution: "" });
-      map.addLayer({ id: "af-hillshade", type: "hillshade", source: "terrain", paint: { "hillshade-exaggeration": 0.5, "hillshade-shadow-color": "#5b6472", "hillshade-highlight-color": "#ffffff", "hillshade-accent-color": "#8b95a5" } }, firstSymbol);
+      map.addLayer({ id: "af-hillshade", type: "hillshade", source: "terrain", paint: { "hillshade-exaggeration": overview ? 0.29 : 0.5, "hillshade-shadow-color": "#5b6472", "hillshade-highlight-color": "#ffffff", "hillshade-accent-color": "#8b95a5" } }, firstSymbol);
       if (threeD) {
         map.setTerrain(TERRAIN);
         map.setSky(SKY);
@@ -549,6 +590,7 @@ function TerrainMapImpl({
 
       const src = (id: string) => map.addSource(id, { type: "geojson", data: EMPTY });
       ["af-heat", "af-reports", "af-clusters", "af-case-pts"].forEach(src);
+      if (overview) src("af-area");
       OFFICIAL_KEYS.forEach((k) => {
         src(`af-off-${k}-pts`);
         src(`af-off-${k}-polys`);
@@ -569,7 +611,7 @@ function TerrainMapImpl({
         // clusters below threshold: hollow rings + count
         { id: "af-clusters", type: "circle", source: "af-clusters", paint: { "circle-radius": 11, "circle-color": "#ffffff", "circle-opacity": 0.92, "circle-stroke-color": ["get", "color"], "circle-stroke-width": 2.5 } },
         { id: "af-clusters-label", type: "symbol", source: "af-clusters", layout: { "text-field": ["to-string", ["get", "n"]], "text-font": font, "text-size": 11, "text-allow-overlap": true }, paint: { "text-color": ["get", "color"] } },
-        ...["af-reports", "af-clusters"].map<LayerSpecification>((source) => ({
+        ...(layoutCaptions ? [] : ["af-reports", "af-clusters"]).map<LayerSpecification>((source) => ({
           id: source + "-category", type: "symbol", source,
           layout: { "text-field": ["get", "category_label"], "text-font": font, "text-size": 15,
             "text-anchor": "top", "text-offset": [0, 1], "text-padding": 4 },
@@ -579,13 +621,13 @@ function TerrainMapImpl({
         // draped on the terrain; the upright pin is a DOM marker (see below)
         { id: "af-case-pulse", type: "circle", source: "af-case-pts", filter: ["==", ["get", "pulse"], 1], paint: { "circle-pitch-alignment": "map", "circle-radius": ["interpolate", ["linear"], ["zoom"], 8, 14, 12, 22, 15, 34], "circle-color": ["case", ["==", ["get", "critical"], 1], "#be123c", ["get", "phaseColor"]], "circle-opacity": 0.12, "circle-stroke-color": ["case", ["==", ["get", "critical"], 1], "#be123c", ["get", "phaseColor"]], "circle-stroke-width": 1.5, "circle-stroke-opacity": 0.45 } },
         { id: "af-case-disc", type: "circle", source: "af-case-pts", paint: { "circle-pitch-alignment": "map", "circle-radius": ["interpolate", ["linear"], ["zoom"], 8, ["+", 5, ["*", ["get", "n"], 1.5]], 11, ["+", 10, ["*", ["get", "n"], 3]], 14, ["+", 26, ["*", ["get", "n"], 7]], 16, ["+", 60, ["*", ["get", "n"], 16]]], "circle-color": ["get", "color"], "circle-opacity": ["case", ["==", ["get", "dim"], 1], 0.08, 0.22], "circle-stroke-color": ["get", "phaseColor"], "circle-stroke-width": ["case", ["==", ["get", "selected"], 1], 3, 2], "circle-stroke-opacity": ["case", ["==", ["get", "dim"], 1], 0.3, 0.95] } },
-        { id: "af-case-name", type: "symbol", source: "af-case-pts", minzoom: 11.5, layout: { "text-field": ["get", "title"], "text-font": font, "text-size": 12, "text-anchor": "top", "text-offset": [0, 1.2], "text-optional": true }, paint: { "text-color": "#101828", "text-halo-color": "#ffffff", "text-halo-width": 1.4 } },
+        { id: "af-case-name", type: "symbol", source: "af-case-pts", minzoom: CASE_DETAIL_ZOOM, layout: { "text-field": ["get", "title"], "text-font": font, "text-size": 12, "text-anchor": "top", "text-offset": [0, 1.2], "text-optional": true }, paint: { "text-color": "#101828", "text-halo-color": "#ffffff", "text-halo-width": 1.4 } },
         // official points
         ...OFFICIAL_KEYS.filter((k) => k !== "rainfall").map<LayerSpecification>((k) => ({ id: `af-off-${k}-pts`, type: "circle", source: `af-off-${k}-pts`, paint: { "circle-radius": ["get", "size"], "circle-color": ["get", "color"], "circle-opacity": k === "population" ? 0.3 : 0.92, "circle-stroke-color": k === "population" ? ["get", "color"] : "#ffffff", "circle-stroke-width": k === "debris_flow" ? 0.8 : 1.5 } })),
         { id: "af-off-rainfall-pts", type: "circle", source: "af-off-rainfall-pts", paint: { "circle-radius": 4, "circle-color": ["get", "color"], "circle-stroke-color": "#ffffff", "circle-stroke-width": 1 } },
         ...["shelter", "fire_station", "official_alert", "road_traffic", "debris_flow"].map<LayerSpecification>((k) => ({ id: `af-off-${k}-glyph`, type: "symbol", source: `af-off-${k}-pts`, layout: { "text-field": ["get", "glyph"], "text-font": font, "text-size": 9, "text-allow-overlap": true }, paint: { "text-color": "#ffffff" } })),
         // labelled official points (reservoir status, township population, outage counts)
-        ...LABELLED_KEYS.map<LayerSpecification>((k) => ({ id: `af-off-${k}-label`, type: "symbol", source: `af-off-${k}-pts`, minzoom: 8.5, layout: { "text-field": ["get", "label"], "text-font": font, "text-size": 10.5, "text-anchor": "top", "text-offset": [0, 1.1], "text-optional": true, "text-line-height": 1.15 }, paint: { "text-color": "#1d2939", "text-halo-color": "#ffffff", "text-halo-width": 1.3 } })),
+        ...LABELLED_KEYS.filter(k => !publicOverview || !PUBLIC_ALERT_KEYS.includes(k)).map<LayerSpecification>((k) => ({ id: `af-off-${k}-label`, type: "symbol", source: `af-off-${k}-pts`, minzoom: 8.5, layout: { "text-field": ["get", "label"], "text-font": font, "text-size": 10.5, "text-anchor": "top", "text-offset": [0, 1.1], "text-optional": true, "text-line-height": 1.15 }, paint: { "text-color": "#1d2939", "text-halo-color": "#ffffff", "text-halo-width": 1.3 } })),
       ];
       // a thin white veil over the basemap so the data reads first; POI labels
       // only once the viewer is close enough for them to matter
@@ -595,6 +637,17 @@ function TerrainMapImpl({
         if (l.type === "symbol" && /poi|housenum|place_other|place_hamlet|place_suburb|place_village|water_name_point|mountain/i.test(l.id)) {
           map.setLayerZoomRange(l.id, Math.max(12.5, (l as any).minzoom || 0), 24);
         }
+      }
+      if (overview) {
+        // Only geometry. Clicks still reach the existing markers and map.
+        layers.push(
+          { id:"af-area-fill", type:"fill", source:"af-area", filter:["==",["geometry-type"],"Polygon"],
+            paint:{ "fill-color":["get","color"], "fill-opacity":0.17 } },
+          { id:"af-area-halo", type:"line", source:"af-area", filter:["!=",["geometry-type"],"Point"],
+            paint:{ "line-color":"#fff", "line-opacity":0.86, "line-width":4.5 } },
+          { id:"af-area-edge", type:"line", source:"af-area", filter:["!=",["geometry-type"],"Point"],
+            paint:{ "line-color":["get","color"], "line-width":2.5, "line-dasharray":[3.2,1.8] } },
+        );
       }
       layers.forEach((l) => map.addLayer(l));
       // interaction
@@ -682,8 +735,8 @@ function TerrainMapImpl({
       rafRef.current = requestAnimationFrame(tick);
 
       map.on("zoomend", () => setZoomBucket(Math.round(map.getZoom() * 2) / 2));
-      // small embedded maps: keep the attribution collapsed to its (i) button
-      if (minimal || map.getContainer().clientWidth < 700) collapseAttribution(map);
+      // Start compact on every screen, with the full source links one tap away.
+      collapseAttribution(map);
       readyRef.current = true;
       applyData();
       applyVisibility();
@@ -717,8 +770,15 @@ function TerrainMapImpl({
     setSrc(map, "af-heat", built.heat);
     setSrc(map, "af-reports", built.reports);
     setSrc(map, "af-clusters", built.clusters);
+    if (overview) {
+      // The public pins are rendered by IncidentMarkers. Only the selected
+      // case feeds the original ground disc, unless it has a published area.
+      setSrc(map, "af-case-pts", area && !area.polygon ? area.data : EMPTY);
+      setSrc(map, "af-area", area?.polygon ? area.data : EMPTY);
+      return;
+    }
     setSrc(map, "af-case-pts", built.casePts);
-    syncPins(map, built.casePts, !!groupRef.current);
+    syncPins(map, built.casePts, !!groupRef.current, publicOverview);
     pulseRef.current = built.casePts.features.filter((f) => (f.properties as any)?.pulse === 1).length;
   };
   const applyOfficial = () => {
@@ -744,49 +804,115 @@ function TerrainMapImpl({
     const map = mapRef.current;
     if (!map || !readyRef.current) return;
     const vis = (id: string, on: boolean) => map.getLayer(id) && map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
-    if (publicOverview) {
-      const showFrom = visible.incident_cases === false ? 0 : 11.5;
-      // spots waiting for a case always keep their caption; single reports get theirs when zoomed in
-      for (const id of ["af-reports-category"]) {
-        if (map.getLayer(id)) map.setLayerZoomRange(id, showFrom, 24);
-      }
-    }
     vis("af-heat", visible.heatmap === true);
+    vis("af-case-name", !publicOverview);
     vis("af-off-rainfall-cols", threeD);
     vis("af-off-rainfall-pts", true);
   };
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !ready || !groupRef.current) return;
+    if (!map || !ready || !layoutCaptions) return;
     let frame = 0;
+    const captions: maplibregl.Marker[] = [];
+    const alerts = publicOverview ? PUBLIC_ALERT_KEYS.flatMap(key => {
+      if (!visible[key] || !enabledLayers.includes(key)) return [];
+      return officialToGeoJSON(officialLayers[key], zoomBucket).points.features.map(point => ({
+        ...point, properties: { category_label: point.properties?.label || LAYERS[key].label },
+      }));
+    }) : [];
     function alignLabels() {
-      if (!publicOverview || !map) return;
-      const bounds = map.getContainer().getBoundingClientRect();
+      if (!map) return;
+      const container = map.getContainer();
+      const bounds = container.getBoundingClientRect();
+      const root = container.closest("[data-map-container]") ?? container;
+      const overlays = Array.from(root.querySelectorAll("[data-map-overlay], .maplibregl-ctrl-group, .maplibregl-ctrl-attrib, .atlas-toolbar"))
+        .map(element => element.getBoundingClientRect())
+        .filter(rect => rect.width && rect.height)
+        .map(rect => ({
+          left: rect.left - bounds.left, right: rect.right - bounds.left,
+          top: rect.top - bounds.top, bottom: rect.bottom - bounds.top,
+        }));
       const nodes = Array.from(pinStore.get(map)?.values() ?? []).map(m => m.getElement());
-      // Read all dimensions together after MapLibre has positioned its markers.
+      nodes.push(...captions.map(marker => marker.getElement()));
+      // Measure after MapLibre positions the markers. Keep the symbols anchored.
       const boxes = nodes.map(el => {
         const r = el.getBoundingClientRect();
         const label = el.querySelector<HTMLElement>(".af-pin-label");
-        return { x:r.left + r.width / 2 - bounds.left, y:r.top - bounds.top,
-          width:r.width, height:r.height, labelWidth:label?.offsetWidth ?? 0, labelHeight:label?.offsetHeight ?? 0 };
+        return { x: r.left + r.width / 2 - bounds.left, y: r.top - bounds.top,
+          head: !publicOverview && el.classList.contains("af-pin") ? r.width / 2 : undefined,
+          width: r.width, height: r.height, labelWidth: label?.offsetWidth ?? 0, labelHeight: label?.offsetHeight ?? 0 };
       });
-      pinLabelOffsets(boxes, bounds.width).forEach(({x,y},i) => {
-        nodes[i].style.setProperty("--label-shift", `${x}px ${y}px`);
+      pinLabelOffsets(boxes, bounds.width, bounds.height, overlays).forEach(({ x, y, side }, i) => {
+        const style = nodes[i].style;
+        style.setProperty("--label-shift", `${x}px ${y}px`);
+        const box = boxes[i];
+        if (!box.labelHeight) {
+          style.setProperty("--leader-length", "0px");
+          return;
+        }
+        const startX = side ? Math.sign(x) * box.width / 2 : 0;
+        const startY = side ? box.head! : y > 0 ? box.height : 0;
+        const dx = x - startX;
+        const dy = y - box.labelHeight / 2 - 3 - startY;
+        style.setProperty("--leader-left", `${box.width / 2 + startX}px`);
+        style.setProperty("--leader-start", `${startY}px`);
+        style.setProperty("--leader-length", `${Math.hypot(dx, dy)}px`);
+        style.setProperty("--leader-angle", `${Math.atan2(dy, dx)}rad`);
       });
     }
     const refresh = () => {
-      syncPins(map, built.casePts, true);
+      const container = map.getContainer();
+      // HTML captions survive basemap glyph failures and symbol collision culling.
+      // At county scale the console foregrounds cases. Individual reports
+      // remain clickable, and regain captions on zoom or in report-only views.
+      const detail = publicOverview || !built.casePts.features.length || map.getZoom() >= CASE_DETAIL_ZOOM;
+      const labels = detail ? reportCaptions(built.casePts.features, [...built.clusters.features, ...built.reports.features, ...alerts],
+        position => map.project(position), container.clientWidth, container.clientHeight) : [];
+      while (captions.length > labels.length) captions.pop()!.remove();
+      labels.forEach(({ position, text }, i) => {
+        let marker = captions[i];
+        if (!marker) {
+          const el = document.createElement("div");
+          el.className = "af-report-caption";
+          const label = document.createElement("span");
+          label.className = "af-pin-label";
+          el.append(label);
+          marker = new maplibregl.Marker({ element: el }).setLngLat(position).addTo(map);
+          captions.push(marker);
+        } else {
+          marker.setLngLat(position);
+        }
+        const el = marker.getElement();
+        el.setAttribute("aria-label", text);
+        el.firstElementChild!.textContent = text;
+      });
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(alignLabels);
     };
-    frame = requestAnimationFrame(alignLabels);
-    map.on("moveend", refresh);
-    return () => { cancelAnimationFrame(frame); map.off("moveend", refresh); };
-  }, [built, ready, publicOverview]);
+    const reposition = () => {
+      if (groupRef.current && !overview) syncPins(map, built.casePts, true, publicOverview);
+      refresh();
+    };
+    const onLayout = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(alignLabels);
+    };
+    map.getContainer().addEventListener("af-markers-layout", onLayout);
+    refresh();
+    map.on("moveend", reposition);
+    map.on("resize", reposition);
+    return () => {
+      cancelAnimationFrame(frame);
+      map.getContainer().removeEventListener("af-markers-layout", onLayout);
+      map.off("moveend", reposition);
+      map.off("resize", reposition);
+      captions.forEach(marker => marker.remove());
+    };
+  }, [built, ready, publicOverview, layoutCaptions, enabledLayers, visible, officialLayers, zoomBucket]);
   useEffect(() => {
     applyInternal();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [built, ready]);
+  }, [built, ready, area, overview]);
   useEffect(() => {
     applyOfficial();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -796,6 +922,14 @@ function TerrainMapImpl({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, threeD, ready, publicOverview]);
 
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map || !publicOverview) return;
+    const observer = new ResizeObserver(() => map.resize());
+    observer.observe(map.getContainer());
+    return () => observer.disconnect();
+  }, [ready, publicOverview]);
+
   // ── 3D toggle ───────────────────────────────────────────────────────
   useEffect(() => {
     const map = mapRef.current;
@@ -803,18 +937,110 @@ function TerrainMapImpl({
     if (threeD) {
       if (map.getSource("terrain")) map.setTerrain(TERRAIN);
       map.setSky(SKY);
-      map.easeTo({ pitch: PITCH_3D, bearing: -12, duration: 900 });
+      if (!overview) map.easeTo({ pitch: PITCH_3D, bearing: -12, duration: 900 });
     } else {
       map.setTerrain(null);
       map.setSky({ "atmosphere-blend": 0, "fog-ground-blend": 0, "horizon-fog-blend": 0 });
-      map.easeTo({ pitch: 0, bearing: 0, duration: 700 });
+      if (!overview) map.easeTo({ pitch: 0, bearing: 0, duration: 700 });
     }
   }, [threeD]);
+
+  // The public atlas has one camera owner. A selection takes precedence
+  // over the group fit. A poll or switching rows at identical coordinates
+  // must not start a second flight.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !overview || !ready || !fitToData) return;
+    const container = map.getContainer();
+    const toolbar = container.closest("[data-map-container]")?.querySelector(".atlas-toolbar");
+    const selected = features.find(row => row.id === selectedId);
+    const targets = selected ? [selected] : features;
+    if (!targets.length) { fittedRef.current = null; return; }
+    const bounds = new maplibregl.LngLatBounds();
+    targets.forEach(row => bounds.extend(row.geometry.coordinates));
+    for (const [x,y] of area?.polygon?.coordinates[0] ?? []) bounds.extend([x,y]);
+    const point = bounds.getWest() === bounds.getEast() && bounds.getNorth() === bounds.getSouth();
+    const targetKey = JSON.stringify([fitKey, bounds.toArray(), threeD]);
+    // Terrain elevation is only known after tiles load. Correct projection
+    // once, and cancel this pass if the user begins a gesture.
+    let correctTerrain: (() => void) | undefined;
+    function cancelCorrection() {
+      if (correctTerrain) map?.off("idle", correctTerrain);
+      correctTerrain = undefined;
+    }
+    function fit() {
+      if (!map) return;
+      const { width, height, padding, inset, right, bottom } = atlasLayout(map);
+      // A disc extends equally above and below the point. Balance the
+      // pin's headroom so the first zoom doesn't push it into the footer.
+      if (area && !area.polygon) {
+        padding.bottom = bottom + (padding.top - inset);
+      } else if (area?.polygon) {
+        const w = width - right, h = height - inset - bottom;
+        const dx = (w - Math.min(400, w * .76)) / 2;
+        const dy = (h - Math.min(340, h * (h < 200 ? .82 : .72))) / 2;
+        padding.left = dx;
+        padding.right = dx + right;
+        padding.top = inset + dy;
+        padding.bottom = bottom + dy;
+      }
+      if (width <= padding.left + padding.right || height <= padding.top + padding.bottom) return;
+      const key = JSON.stringify([targetKey, width, height, padding]);
+      if (fittedRef.current === key) return;
+      const animate = !!fittedRef.current && !REDUCED_MOTION;
+      fittedRef.current = key;
+      popupRef.current?.remove();
+      map.resize();
+      cancelCorrection();
+      if (threeD) {
+        correctTerrain = () => {
+          const projected = targets.map(row => map.project(row.geometry.coordinates));
+          const dx = projected.map(p => p.x - (width + padding.left - padding.right) / 2);
+          const dy = projected.map(p => p.y - (height + padding.top - padding.bottom) / 2);
+          const x = (Math.min(...dx) + Math.max(...dx)) / 2;
+          const y = (Math.min(...dy) + Math.max(...dy)) / 2;
+          if (Math.hypot(x,y) > 6) map.panBy([x,y], { duration: REDUCED_MOTION ? 0 : 180 });
+        };
+        map.once("idle", correctTerrain);
+      }
+      const options = { duration: animate ? 340 : 0, pitch: threeD ? PITCH_3D : 0, bearing: threeD ? -12 : 0 };
+      if (point) {
+        map.easeTo({ ...options, center: bounds.getCenter(), zoom: Math.max(area ? 13.5 : 14, map.getZoom()),
+          offset: [(padding.left - padding.right) / 2, (padding.top - padding.bottom) / 2] });
+      } else {
+        // Distinct public locations may only be one block apart.
+        const margin = threeD ? (height - padding.top - padding.bottom) * .12 : 0;
+        map.fitBounds(bounds, { ...options, padding: { ...padding,
+          top: padding.top + margin, bottom: padding.bottom + margin }, maxZoom: 18, linear: true });
+      }
+    }
+    container.addEventListener("pointerdown", cancelCorrection);
+    container.addEventListener("wheel", cancelCorrection);
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(container);
+    if (toolbar) observer.observe(toolbar);
+    const areaKey = container.parentElement?.querySelector(".atlas-area-key");
+    if (areaKey) observer.observe(areaKey);
+    container.querySelectorAll(".maplibregl-ctrl").forEach(el => observer.observe(el));
+    return () => {
+      cancelCorrection();
+      container.removeEventListener("pointerdown", cancelCorrection);
+      container.removeEventListener("wheel", cancelCorrection);
+      observer.disconnect();
+    };
+  }, [features, selectedId, fitToData, fitKey, threeD, ready, overview, area]);
 
   // ── camera ──────────────────────────────────────────────────────────
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !readyRef.current || !fitToData || fittedRef.current || features.length === 0) return;
+    if (overview || !map || !ready || !fitToData || fittedRef.current === fitKey) return;
+    popupRef.current?.remove();
+    if (!features.length) {
+      fittedRef.current = null;
+      return;
+    }
+    map.resize();
     const run = () => {
       const b = new maplibregl.LngLatBounds();
       features.forEach((f) => b.extend(f.geometry.coordinates as [number, number]));
@@ -828,23 +1054,23 @@ function TerrainMapImpl({
       map.fitBounds(b, {
         padding: { left: padding.left * sx, right: padding.right * sx, top: padding.top * sy, bottom: padding.bottom * sy },
         maxZoom: 12.5,
-        duration: REDUCED_MOTION ? 0 : 2600,
+        duration: REDUCED_MOTION ? 0 : publicOverview ? (fittedRef.current ? 450 : 0) : 2600,
         pitch: threeD ? PITCH_3D : 0,
         bearing: threeD ? -12 : 0,
         essential: true,
       });
-      fittedRef.current = true;
+      fittedRef.current = fitKey;
     };
     run();
-  }, [features, fitToData, threeD, ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [features, fitToData, threeD, ready, fitKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !selectedId) return;
+    if (overview || !map || !selectedId || !ready) return;
     const f = features.find((x) => x.id === selectedId);
     if (!f) return;
     const target = f.geometry.coordinates as [number, number];
-    map.flyTo({ center: target, zoom: Math.max(map.getZoom(), 13.5), pitch: threeD ? PITCH_3D + 6 : 0, duration: 1400, essential: true });
+    map.flyTo({ center: target, zoom: Math.max(map.getZoom(), 13.5), pitch: threeD ? PITCH_3D + 6 : 0, duration: REDUCED_MOTION ? 0 : publicOverview ? 420 : 1400, essential: true });
     // `center` is a horizontal coordinate: under 3D terrain a point 1,000 m up
     // renders well above the viewport centre. Measure where it actually landed
     // and settle the camera onto it.
@@ -863,13 +1089,18 @@ function TerrainMapImpl({
   }, [selectedId, features, threeD, ready]);
 
   return (
-    <div className={`relative h-full w-full ${className}`}>
+    <div className={`relative h-full w-full ${publicOverview ? "af-public-map" : ""} ${layoutCaptions ? "af-map-captions" : ""} ${className}`}>
       <div ref={containerRef} className="h-full w-full" />
+      {ready && area && <div className="atlas-area-key" role="status" data-map-overlay>
+        <span aria-hidden="true" data-disc={!area.polygon} style={{ color: area.color }}/>{area.label}
+      </div>}
+      {ready && publicOverview && onGroup && mapRef.current &&
+        <IncidentMarkers map={mapRef.current} features={features} onGroup={onGroup} selectedId={selectedId} />}
       <div className={`af-map-loading ${ready ? "af-map-loading-done" : ""}`} aria-hidden={ready}>
         <div className="af-map-loading-card">
           <svg width="34" height="34" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#0b2545" /><path d="M6 24c3-2.2 5-2.2 8 0s5 2.2 8 0 4-2 4-2" fill="none" stroke="#fff" strokeOpacity="0.45" strokeWidth="1.6" strokeLinecap="round" /><path d="M16 21V12" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" /><circle cx="16" cy="9.5" r="4.2" fill="#fff" /><circle cx="16" cy="21.5" r="1.4" fill="#fff" /></svg>
           <div>
-            <div className="text-[15px] font-semibold text-[var(--ink)]">載入 3D 地形與即時資料</div>
+            <div className="text-[15px] font-semibold text-[var(--ink)]">{publicOverview ? "載入災情地圖" : "載入 3D 地形與即時資料"}</div>
             <div className="af-map-loading-bar"><span /></div>
           </div>
         </div>

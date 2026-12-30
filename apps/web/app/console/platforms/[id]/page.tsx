@@ -20,7 +20,7 @@ import { CategoryBadge } from "@/lib/categoryIcons";
 import TrendChart, { BreakdownBars } from "@/components/TrendChart";
 import { EmptyState, ErrorBox, SeverityTag, Skeleton, StatusPill } from "@/components/ui";
 import { api } from "@/lib/api";
-import { groupNearbyCases } from "@/lib/caseGroups";
+import { groupNearbyCases, statusCounts } from "@/lib/caseGroups";
 import { useMe } from "@/lib/auth";
 import { useDemoMode } from "@/lib/useDemoMode";
 import { fmtAgo, fmtDuration, fmtTime } from "@/lib/format";
@@ -40,7 +40,7 @@ const REPORTS_MAX = 500;
 type QueueTab = "all" | "open" | "pending" | "active" | "community" | "submitted" | "done";
 const queueFilter = (key: QueueTab) => key === "submitted" ? { status: "community_submitted" } : { phase: key };
 const QUEUE_TABS: { key: QueueTab; label: string }[] = [
-  { key: "all", label: "全部" },
+  { key: "all", label: "全部狀態" },
   // every case that is not finished yet: 待審核 + EMIC 處理中 + 民眾協助
   { key: "open", label: "全部未結案" },
   { key: "pending", label: "待審核" },
@@ -64,7 +64,7 @@ function SeverityCard({ severity, count, pending, active, onClick }: { severity:
       <span className="absolute inset-y-0 left-0 w-1.5" style={{ background: hex }} />
       <div className="flex items-baseline justify-between gap-2 pl-1.5">
         <span className="text-[16px] font-semibold" style={{ color: `var(--sev-${severity})` }}>
-          <span className="max-sm:sr-only">嚴重度 </span>{SEVERITY_LABEL[severity]}
+          <span className="max-md:text-[13px]">嚴重度 </span>{SEVERITY_LABEL[severity]}
         </span>
         {pending ? <span className="hidden rounded-full px-2 py-0.5 text-[13px] font-semibold md:inline text-[var(--ink)] bg-[var(--surface-3)]">{pending} 待審核</span> : null}
       </div>
@@ -161,6 +161,8 @@ export default function PlatformConsolePage() {
   const requestSeq = useRef(0);
   const mapRef = useRef<HTMLElement>(null);
   const hasFilters = Boolean(severity || town || category);
+  const visibleCounts = !hasFilters ? queueCounts
+    : queue === "all" && !changingQueue && failedQueue !== queueKey ? statusCounts(cases, total) : null;
   const queueRef = useRef<HTMLUListElement>(null);
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
@@ -377,7 +379,7 @@ export default function PlatformConsolePage() {
 
   const center: [number, number] = platform?.configuration?.map?.center ?? [platform?.center_lat ?? 23.91, platform?.center_lon ?? 120.69];
   const pendingBySev = Object.fromEntries((overview?.pending_by_severity || []).map((s) => [s.key, s.count]));
-  const openBySev = Object.fromEntries((overview?.by_severity || []).map((s) => [s.key, s.count]));
+  const totalsBySeverity = Object.fromEntries((overview?.by_severity || []).map((s) => [s.key, s.count]));
 
   return (
     <ConsoleShell wide crumbs={[{ href: "/console", label: "災害平台" }, { label: platform?.name || "…" }]}>
@@ -456,7 +458,7 @@ export default function PlatformConsolePage() {
         {overview ? (
           <>
             {SEVERITY_ORDER.map((s) => (
-              <SeverityCard key={s} severity={s} count={openBySev[s] || 0} pending={pendingBySev[s] || 0} active={severity === s} onClick={() => chooseCard("all", s)} />
+              <SeverityCard key={s} severity={s} count={totalsBySeverity[s] || 0} pending={pendingBySev[s] || 0} active={severity === s} onClick={() => chooseCard("all", s)} />
             ))}
             <button type="button" onClick={() => chooseCard("pending")} className="af-kpi text-left" style={{ borderColor: overview.cases_pending ? "var(--st-pending)" : undefined }}>
               <div className="text-[16px] font-semibold text-[var(--st-pending)]">待審核</div>
@@ -480,10 +482,9 @@ export default function PlatformConsolePage() {
           <div className="border-b p-3" style={{ borderColor: "var(--line)" }}>
             <div className="grid grid-cols-2 items-center gap-1.5 sm:flex sm:flex-wrap">
               {QUEUE_TABS.map((t) => (
-                <button key={t.key} type="button" onClick={() => chooseQueue(t.key)} aria-pressed={queue === t.key} className={`inline-flex min-h-11 items-center justify-between gap-1 rounded-md px-2 py-2 text-[16px] first:max-sm:col-span-2 font-medium transition ${queue === t.key ? "bg-[var(--brand)] text-white" : "bg-[var(--surface-3)] text-[var(--ink-2)] hover:text-[var(--ink)]"}`}>
+                <button key={t.key} type="button" onClick={() => chooseQueue(t.key)} aria-pressed={queue === t.key} className={`inline-flex min-h-11 items-center justify-between gap-1 rounded-md px-2 py-2 text-[16px] max-[350px]:px-1 max-[350px]:text-[15px] first:max-sm:col-span-2 font-medium transition ${queue === t.key ? "bg-[var(--brand)] text-white" : "bg-[var(--surface-3)] text-[var(--ink-2)] hover:text-[var(--ink)]"}`}>
                   {t.label}
-                  {/* the counts cover the whole event: hide them while the list is narrowed */}
-                  {!hasFilters && <span className={`rounded-full px-1.5 text-[13px] ${queue === t.key ? "bg-white/20" : "bg-white text-[var(--muted)]"}`}>{queueCounts[t.key]}</span>}
+                  {visibleCounts && <span className={`rounded-full px-1.5 text-[13px] ${queue === t.key ? "bg-white/20" : "bg-white text-[var(--muted)]"}`}>{visibleCounts[t.key]}</span>}
                 </button>
               ))}
             </div>
@@ -514,8 +515,10 @@ export default function PlatformConsolePage() {
               </select>
             </div>
             {hasFilters && (
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                <span role="status">{!changingQueue && `篩選結果 ${total} 件`}</span>
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <span role="status" className="text-[15px] font-semibold">{!changingQueue && (severity
+                  ? `嚴重度${SEVERITY_LABEL[severity]}・${QUEUE_TABS.find(t => t.key === queue)?.label} ${total} 件`
+                  : `篩選結果 ${total} 件`)}</span>
                 <button type="button" className="af-btn af-btn-secondary min-h-11" onClick={() => chooseCard(queue)}>清除篩選</button>
               </div>
             )}
@@ -528,13 +531,22 @@ export default function PlatformConsolePage() {
                 <strong>地圖選取 · {groupRows.length} 件</strong>
                 <button type="button" className="af-btn af-btn-secondary" onClick={clearSelection}>清除選取</button>
               </div>
-              <div className="max-h-48 space-y-1 overflow-y-auto">
+              <div className="max-h-60 space-y-1.5 overflow-y-auto">
                 {groupRows.map((f) => (
                   <div key={f.id} className="flex items-center gap-2">
-                    <button type="button" aria-pressed={selectedId === f.id} onClick={() => setSelectedId(f.id)}
+                    <button type="button" aria-pressed={selectedId === f.id} onClick={() => {
+                      setSelectedId(f.id);
+                      if (window.innerWidth < 1280) {
+                        setLayerPanel(false);
+                        mapRef.current?.scrollIntoView({ block: "center" });
+                      }
+                    }}
                       className="min-w-0 flex-1 rounded-md border border-[var(--line)] p-2 text-left aria-pressed:border-[var(--focus)] aria-pressed:bg-[var(--surface-3)]">
-                      <strong>{f.properties.category_label}</strong> · {f.properties.status_label}
-                      <span className="block text-sm">{f.properties.case_number} · {fmtTime(f.properties.created_at)}</span>
+                      <span className="flex flex-wrap items-center justify-between gap-x-1">
+                        <strong>{f.properties.town}{f.properties.category_label}</strong>
+                        <span className="text-sm">{f.properties.status_label}</span>
+                      </span>
+                      <span className="block text-sm tabular-nums text-[var(--muted)]">{f.properties.case_number} · {fmtTime(f.properties.created_at)}</span>
                     </button>
                     <Link href={caseHref(f.properties.case_id)} className="af-btn af-btn-secondary min-h-11" aria-label={`查看 ${f.properties.case_number} 詳情`}>詳情</Link>
                   </div>
@@ -599,17 +611,17 @@ export default function PlatformConsolePage() {
         </aside>
 
         {/* map */}
-        <section ref={mapRef} className="af-panel relative min-w-0 overflow-hidden xl:order-1 xl:col-span-7">
+        <section ref={mapRef} data-map-container className="af-panel relative min-w-0 overflow-hidden xl:order-1 xl:col-span-7">
           <div className="h-[560px] xl:h-[calc(100vh-240px)] xl:min-h-[620px]">
             {platform ? (
               <TerrainMap center={center} zoom={platform.configuration?.map?.zoom ?? 11} features={features} officialLayers={official} visible={visible} enabledLayers={layers} selectedId={selectedId} onSelect={onSelect} onGroup={onGroup} threeD={threeD} fitToData fitPadding={{ top: 140, bottom: 60, left: layerPanel ? 300 : 96, right: 96 }}
-                fitPaddingNarrow={{ top: 140, bottom: 60, left: 92, right: 92 }} />
+                fitPaddingNarrow={{ top: 167, bottom: 48, left: 56, right: 56 }} />
             ) : (
               <Skeleton className="h-full w-full" />
             )}
           </div>
           <div className="absolute left-2 top-2 z-[5] w-[240px] max-w-[calc(100%-1rem)]">
-            <button type="button" onClick={() => setLayerPanel((v) => !v)} aria-expanded={layerPanel} className="af-btn af-btn-secondary mb-1 shadow-md">
+            <button type="button" data-map-overlay onClick={() => setLayerPanel((v) => !v)} aria-expanded={layerPanel} className="af-btn af-btn-secondary mb-1 shadow-md">
               {layerPanel ? "收合地圖篩選 ▲" : "地圖篩選與圖例 ▼"}
             </button>
             <div className={`af-panel max-h-[480px] overflow-y-auto p-3 shadow-md ${layerPanel ? "" : "hidden"}`}>

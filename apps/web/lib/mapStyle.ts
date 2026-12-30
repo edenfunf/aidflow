@@ -26,7 +26,7 @@ export const MAP_LOCALE = {
   "Popup.Close": "關閉地圖說明",
 };
 
-export const BASEMAP_ATTRIBUTION = "地形：AWS Terrain Tiles (Mapzen) · 底圖：OpenFreeMap © OpenMapTiles © OpenStreetMap contributors";
+export const BASEMAP_ATTRIBUTION = "地形：AWS Terrain Tiles (Mapzen)";
 
 export const FALLBACK_STYLE: StyleSpecification = {
   version: 8,
@@ -37,7 +37,7 @@ export const FALLBACK_STYLE: StyleSpecification = {
       tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
       tileSize: 256,
       maxzoom: 19,
-      attribution: "© OpenStreetMap contributors",
+      attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>',
     },
   },
   layers: [{ id: "osm", type: "raster", source: "osm", paint: { "raster-opacity": 0.9 } }],
@@ -99,14 +99,16 @@ export function circlePolygon(lon: number, lat: number, radiusM: number, steps =
   return { type: "Feature", geometry: { type: "Polygon", coordinates: [ring] }, properties: {} };
 }
 
-
-/** MapLibre expands the compact attribution on load; collapse it to its (i)
- * button (it stays one click away) — once now, and again after the control
- * re-measures itself on the first resize. */
+/** MapLibre 6 uses both native details and a compact-show class. Leave
+ * compact in place so subsequent source and size updates respect the user. */
 export function collapseAttribution(map: MLMap): void {
-  const doIt = () => map.getContainer().querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
-  doIt();
-  map.once("load", doIt);
-  map.once("resize", doIt);
-  window.setTimeout(doIt, 800);
+  const details = map.getContainer().querySelector<HTMLDetailsElement>("details.maplibregl-ctrl-attrib");
+  if (!details) return;
+  const close = () => {
+    details.open = false;
+    details.classList.remove("maplibregl-compact-show");
+  };
+  close();
+  map.on("dragstart", close);
+  map.on("remove", () => map.off("dragstart", close));
 }

@@ -15,6 +15,20 @@ export const GROUP_HOURS = 24;
 
 type Row = Pick<CaseItem, "id" | "category" | "severity" | "lat" | "lon" | "created_at">;
 
+// Only a complete list across all statuses can give counts for each tab.
+export function statusCounts(rows: Pick<CaseItem, "phase" | "status">[], total: number) {
+  if (rows.length !== total) return null;
+  const counts = { all: 0, open: 0, pending: 0, active: 0, community: 0, submitted: 0, done: 0 };
+  for (const { phase, status } of rows) {
+    if (phase === "dismissed" || phase === "merged") continue;
+    counts.all++;
+    counts[phase]++;
+    if (phase !== "done") counts.open++;
+    if (status === "community_submitted") counts.submitted++;
+  }
+  return counts;
+}
+
 function meters(a: Row, b: Row) {
   const rad = Math.PI / 180;
   const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;

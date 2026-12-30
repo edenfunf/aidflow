@@ -22,8 +22,8 @@ import type { LayerResponse, LayerStatusItem, MapFeature, MapFeatureCollection, 
 const PUBLIC_OFFICIAL_ON = ["official_alert", "radar", "debris_flow"];
 const CONSOLE_OFFICIAL_ON = ["official_alert", "radar"];
 
-export function defaultVisibility(layers: string[], surface: "public" | "console" = "public"): Record<string, boolean> {
-  const on = surface === "console" ? CONSOLE_OFFICIAL_ON : PUBLIC_OFFICIAL_ON;
+export function defaultVisibility(layers: string[], surface: "public" | "console" | "overview" = "public"): Record<string, boolean> {
+  const on = surface === "overview" ? ["official_alert"] : surface === "console" ? CONSOLE_OFFICIAL_ON : PUBLIC_OFFICIAL_ON;
   const v: Record<string, boolean> = {};
   for (const k of layers) {
     if (k === "heatmap" || k === "government_processing") v[k] = false;
@@ -33,7 +33,7 @@ export function defaultVisibility(layers: string[], surface: "public" | "console
   return v;
 }
 
-export function useVisibleLayers(layers: string[], surface: "public" | "console" = "public", platformId?: string) {
+export function useVisibleLayers(layers: string[], surface: "public" | "console" | "overview" = "public", platformId?: string) {
   const [visible, setVisible] = useState<Record<string, boolean>>({});
   const key = platformId ? "aidflow:layers:" + platformId : "";
   const [loaded, setLoaded] = useState<string | null>(null);
@@ -91,7 +91,7 @@ export function featureSignature(fc: MapFeatureCollection | null | undefined): s
   const parts: string[] = [String(fc.features.length)];
   for (const f of fc.features) {
     const p = f.properties as Record<string, unknown>;
-    parts.push(`${f.geometry.coordinates}:${p.category}:${p.category_label}:${f.id}:${p.updated_at ?? p.created_at ?? ""}:${p.status ?? ""}:${p.report_count ?? ""}`);
+    parts.push(`${f.geometry.coordinates}:${p.town}:${p.severity}:${p.category}:${p.category_label}:${f.id}:${p.updated_at ?? p.created_at ?? ""}:${p.status ?? ""}:${p.report_count ?? ""}:${p.unique_reporter_count ?? ""}`);
   }
   return parts.join("|");
 }
@@ -111,7 +111,7 @@ export function countsByLayer(features: MapFeature[]): Record<string, number> {
   return counts;
 }
 
-export function usePublicPlatform(slug: string, pollMs = 30000) {
+export function usePublicPlatform(slug: string, pollMs = 30000, quietMap = false) {
   const [platform, setPlatform] = useState<PublicPlatform | null>(null);
   const [situation, setSituation] = useState<Situation | null>(null);
   const [map, setMap] = useState<MapFeatureCollection | null>(null);
@@ -144,7 +144,7 @@ export function usePublicPlatform(slug: string, pollMs = 30000) {
   }, [load, slug, pollMs]);
 
   const layers = useMemo(() => platform?.layers ?? [], [platform]);
-  const { visible, toggle } = useVisibleLayers(layers, "public");
+  const { visible, toggle } = useVisibleLayers(layers, quietMap ? "overview" : "public");
   const fetcher = useCallback((layer: string) => api.publicLayer(slug, layer), [slug]);
   const official = useOfficialLayers(layers, visible, fetcher);
 

@@ -7,7 +7,7 @@
 import { useEffect, useRef } from "react";
 import * as maplibregl from "maplibre-gl";
 import type { Map as MLMap } from "maplibre-gl";
-import { MAP_LOCALE, addTerrain, circlePolygon, collapseAttribution, loadStyle, localiseLabels } from "@/lib/mapStyle";
+import { BASEMAP_ATTRIBUTION, MAP_LOCALE, addTerrain, circlePolygon, collapseAttribution, loadStyle, localiseLabels } from "@/lib/mapStyle";
 import { svgElement } from "@/lib/svgDom";
 
 export interface PickerMapProps {
@@ -17,12 +17,13 @@ export interface PickerMapProps {
   accuracy?: number | null; // metres
   onPick: (lat: number, lon: number) => void;
   color?: string;
+  label?: string;
 }
 
 const EMPTY: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
 
 // built with the DOM API, not from an HTML string (the colour is a prop)
-function markerEl(color: string): HTMLDivElement {
+function markerEl(color: string, label: string): HTMLDivElement {
   const el = document.createElement("div");
   el.className = "af-pin";
   const fill = /^#[0-9a-f]{3,8}$/i.test(color) ? color : "#0b2545";
@@ -39,10 +40,14 @@ function markerEl(color: string): HTMLDivElement {
       ],
     ])
   );
+  const caption = document.createElement("span");
+  caption.className = "af-pin-label";
+  caption.textContent = label;
+  el.append(caption);
   return el;
 }
 
-export default function PickerMap({ center, zoom, point, accuracy = null, onPick, color = "#0b2545" }: PickerMapProps) {
+export default function PickerMap({ center, zoom, point, accuracy = null, onPick, color = "#0b2545", label = "災害發生位置" }: PickerMapProps) {
   const boxRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MLMap | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
@@ -60,7 +65,7 @@ export default function PickerMap({ center, zoom, point, accuracy = null, onPick
       if (cancelled || !boxRef.current) return;
       const m = new maplibregl.Map({ container: boxRef.current, locale: MAP_LOCALE, style, center: [center[1], center[0]], zoom, attributionControl: false, canvasContextAttributes: { antialias: true } });
       map = m;
-      m.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-right");
+      m.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: BASEMAP_ATTRIBUTION }), "bottom-right");
       m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
       m.scrollZoom.disable();
       mapRef.current = m;
@@ -96,8 +101,8 @@ export default function PickerMap({ center, zoom, point, accuracy = null, onPick
     if (point) {
       const ll: [number, number] = [point[1], point[0]];
       if (!markerRef.current) {
-        markerRef.current = new maplibregl.Marker({ element: markerEl(color), anchor: "bottom", draggable: true }).setLngLat(ll).addTo(map);
-        markerRef.current.getElement().setAttribute("aria-label", "災害發生位置，可拖曳調整");
+        markerRef.current = new maplibregl.Marker({ element: markerEl(color, label), anchor: "bottom", draggable: true }).setLngLat(ll).addTo(map);
+        markerRef.current.getElement().setAttribute("aria-label", label + "，可拖曳調整");
         markerRef.current.on("dragend", () => {
           const pos = markerRef.current?.getLngLat();
           if (pos) onPickRef.current(pos.lat, pos.lng);

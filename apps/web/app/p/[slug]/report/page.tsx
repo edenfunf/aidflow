@@ -286,7 +286,7 @@ function ReportForm({ slug, restart }: { slug: string; restart: () => void }) {
   }, [step, result, platform, editField]);
   useEffect(() => {
     if (step === 1 && mapOpen && !result) picker.current?.scrollIntoView({ block: "center" });
-  }, [step, mapOpen, result]);
+  }, [step, mapOpen, result, Boolean(point)]);
   useEffect(() => {
     if (expanded) extraOptions.current?.scrollIntoView({ block: "start" });
   }, [expanded]);
@@ -375,8 +375,7 @@ function ReportForm({ slug, restart }: { slug: string; restart: () => void }) {
         </div>
         {!submitting && <div className="c-stack">
           {caseHref && <Link className="c-action c-green" href={caseHref}>查看這件的進度 <Icon name="right"/></Link>}
-          {!caseHref && <Link href="/" className="c-action c-green">完成，回首頁</Link>}
-          <Link className="c-action" href={portalHref(slug)}>查看災情地圖</Link>
+          <Link className={caseHref ? "c-action" : "c-action c-green"} href={portalHref(slug)}>回到災情地圖</Link>
           <button type="button" className="c-link" onClick={restart}>再通報一筆</button>
         </div>}
       </section>
@@ -398,14 +397,14 @@ function ReportForm({ slug, restart }: { slug: string; restart: () => void }) {
 
   return <PortalShell platform={platform} slug={slug} onExit={() => {
     if (dirty || submitting) exitDialog.current?.showModal();
-    else router.push("/");
+    else router.push(platform ? portalHref(slug) : "/");
   }}>
     <dialog className="c-dialog" ref={exitDialog} aria-labelledby="exit-title">
       <h2 id="exit-title">{submitting ? "正在送出，請稍候" : "要離開通報嗎？"}</h2>
       {!submitting && <p>離開後，剛才填的內容會清空。</p>}
       <div className="c-stack">
         <button className="c-action c-green" type="button" onClick={() => exitDialog.current?.close()}>{submitting ? "知道了" : "繼續填寫"}</button>
-        {!submitting && <button className="c-action" type="button" onClick={() => router.replace("/")}>離開，回首頁</button>}
+        {!submitting && <button className="c-action" type="button" onClick={() => router.replace(portalHref(slug))}>離開，回地圖</button>}
       </div>
     </dialog>
     {!platform ? error ? <div className="c-sheet" role="alert"><p>目前無法開啟這個事件。請重新載入，或回首頁選擇事件。</p>
@@ -459,7 +458,7 @@ function ReportForm({ slug, restart }: { slug: string; restart: () => void }) {
             {mapOpen && <>
               <p className="c-hint">點一下災害發生處。點錯可以再點一次，或拖動圖釘。</p>
               <div ref={picker} className="c-picker">
-                <PickerMap center={center} zoom={point ? 15 : platform.map.zoom ?? 11} point={point}
+                <PickerMap label={categoryName} center={center} zoom={point ? 15 : platform.map.zoom ?? 11} point={point}
                   accuracy={geo === "ok" ? accuracy : null} color={categoryHex(category)} onPick={(lat,lon) => {
                     cancelLocation.current?.();
                     setAway(null);

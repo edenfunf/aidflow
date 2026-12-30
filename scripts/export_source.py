@@ -5,9 +5,13 @@ import argparse
 import hashlib
 import subprocess
 from pathlib import Path, PurePosixPath
-from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo, is_zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+BUNDLED_MAPS = {
+    f"apps/api/app/data/ardswc/ardswc-{layer}.zip"
+    for layer in ("impact", "landslide", "streams")
+}
 COMMON = {
     "LICENSE", "SECURITY.md", "SECURITY_AND_LIMITATIONS.md", ".gitignore", ".gitattributes",
     ".gitleaks.toml", "openapi/openapi.json", "openapi/README.md",
@@ -56,6 +60,12 @@ def source(name: str) -> bytes:
     path = ROOT / name
     if path.resolve() != path or not path.is_file() or path.stat().st_size > 4_000_000:
         raise ValueError(f"Not a regular source file: {name}")
+    # Preserve the three bundled map archives byte for byte. All other
+    # release files still have to pass the UTF-8 source checks below.
+    if name in BUNDLED_MAPS:
+        if not is_zipfile(path):
+            raise ValueError(f"Invalid bundled map: {name}")
+        return path.read_bytes()
     data = path.read_text(encoding="utf-8")
     if "\0" in data:
         raise ValueError(f"Binary content: {name}")
@@ -76,7 +86,7 @@ def main():
             raise SystemExit(f"Not an allowed source path: {name}")
         names.add(name)
     files = {n: source(n) for n in names if allowed(n, False)}
-    missing = (FULL | COMMON | {"apps/api/README.md", "apps/api/main.py", "apps/web/package-lock.json"}) - files.keys()
+    missing = (FULL | COMMON | BUNDLED_MAPS | {"apps/api/README.md", "apps/api/main.py", "apps/web/package-lock.json"}) - files.keys()
     if missing:
         raise SystemExit(f"Missing release files: {sorted(missing)}")
     args.destination.mkdir(parents=True, exist_ok=True)
