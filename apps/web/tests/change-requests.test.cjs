@@ -6,6 +6,17 @@ const { lib } = require("./ts-loader.cjs");
 const { requestLocation } = lib("reportLocation.ts");
 const { portalFilters } = lib("portalFilters.ts");
 
+test("a downward drag folds the sheet, while tapping and horizontal motion do not", () => {
+  const { sheetSwipe } = lib("atlasLayout.ts");
+  assert.equal(sheetSwipe(4, 51), "collapsed");
+  assert.equal(sheetSwipe(-7, -44), "normal");
+  assert.equal(sheetSwipe(2, 4), null);
+  assert.equal(sheetSwipe(48, 39), null);
+  assert.equal(sheetSwipe(0, 52, true), null);
+  assert.equal(sheetSwipe(0, 74, true), "collapsed");
+  assert.equal(sheetSwipe(0, -120, true), null);
+});
+
 test("GPS requests a precise location once, falls back on denial or unsupported browsers", () => {
   const coords = { latitude: 23.9, longitude: 120.8, accuracy: 12 };
   const answers = [];

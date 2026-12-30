@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import PortalShell from "@/components/PortalShell";
-import { LayerChips, PORTAL_PHASES, SelectedCase } from "@/components/portal/Hud";
+import { LayerChips, PORTAL_PHASES, SelectedCase, SheetHeader } from "@/components/portal/Hud";
 import { Icon } from "@/components/portal/Civic";
 import { CategoryBadge } from "@/lib/categoryIcons";
 import { ErrorBox, Skeleton } from "@/components/ui";
@@ -34,7 +34,9 @@ export default function PortalHome() {
   const [detailError, setDetailError] = useState(false);
   const [threeD, setThreeD] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
-  const [expandedSheet, setExpandedSheet] = useState(false);
+  const [sheetSize, setSheetSize] = useState<"normal" | "expanded" | "collapsed">("normal");
+  const expandedSheet = sheetSize === "expanded";
+  const collapsed = sheetSize === "collapsed";
   const listRef = useRef<HTMLUListElement | null>(null);
   const selectedRow = useRef<HTMLButtonElement | null>(null);
   const [tool, setTool] = useState<"legend" | "layers" | null>(null);
@@ -72,7 +74,7 @@ export default function PortalHome() {
   }, [map, view, filtered.categories]);
 
   function clearSelection() {
-    setExpandedSheet(false);
+    setSheetSize("normal");
     setGroup([]);
     setListCategory("");
     setSelectedId(null);
@@ -94,13 +96,14 @@ export default function PortalHome() {
         setListCategory("");
       }
     }
+    setSheetSize("normal");
     setSelectedId(row.id);
     setPanelOpen(true);
     setTool(null);
   }
   const onGroup = useCallback((members: MapFeature[]) => {
     if (members.length > 1) listRef.current?.scrollTo({ top: 0 });
-    setExpandedSheet(false);
+    setSheetSize("normal");
     setListCategory("");
     setSelectedId(members.length === 1 ? members[0].id : null);
     if (members.length > 1) setGroup(members.map(row => row.id));
@@ -151,6 +154,14 @@ export default function PortalHome() {
   const activeFilter = phase !== "all" || hidden.length > 0;
   const tabs: MapView[] = ["incident_cases", "report_clusters"];
   const urgentPending = base.some(f => f.properties.layer === "report_clusters" && f.properties.severity === "critical");
+  const summary = selected
+    ? (selected.properties.town || "") + selected.properties.category_label
+    : (town || label + "清單") + " · " + features.length + unit;
+  function dismissPanel() {
+    setPanelOpen(false);
+    clearSelection();
+    setTool(null);
+  }
 
   return <PortalShell platform={platform} slug={slug} fullBleed>
     <div className="citizen-atlas" data-map-container>
@@ -167,12 +178,12 @@ export default function PortalHome() {
           </button>)}
         </div>}
         <div className="atlas-tools">
-          {panelOpen && focused && <button type="button" className="atlas-size" aria-pressed={expandedSheet}
-            aria-label={expandedSheet ? "縮小清單" : "展開清單"} onClick={() => setExpandedSheet(!expandedSheet)}>
+          {panelOpen && focused && !collapsed && !selected && <button type="button" className="atlas-size" aria-pressed={expandedSheet}
+            aria-label={expandedSheet ? "縮小清單" : "展開清單"} onClick={() => setSheetSize(expandedSheet ? "normal" : "expanded")}>
             <Icon name="down" size={20}/>{expandedSheet ? "縮小" : "展開"}
           </button>}
           <button type="button" className="atlas-list-toggle" aria-expanded={panelOpen}
-            onClick={() => { setTool(null); setExpandedSheet(false); setPanelOpen(!panelOpen); }}>
+            onClick={() => { setTool(null); setSheetSize("normal"); setPanelOpen(!panelOpen); }}>
             <Icon name={panelOpen ? "close" : "list"} size={21}/>{panelOpen ? "收起" : "清單"}
           </button>
           <LayerChips categories={categories} hidden={hidden}
@@ -200,9 +211,15 @@ export default function PortalHome() {
             }} /> : <Skeleton className="h-full w-full" />}
           {map && !features.length && <div role="status" className="atlas-empty">目前沒有符合條件的{label}</div>}
         </div>
-        {panelOpen && <aside className="atlas-panel" data-expanded={expandedSheet} aria-label="災情清單">
+        {panelOpen && <aside className="atlas-panel" data-expanded={expandedSheet} data-collapsed={collapsed}
+          aria-label={selected && isCases ? "災情資訊" : "災情清單"}>
+          <SheetHeader summary={summary} collapsed={collapsed}
+            onCollapse={value => setSheetSize(value ? "collapsed" : "normal")}
+            onBack={selected && isCases ? () => setSelectedId(null) : undefined}
+            onDismiss={dismissPanel} />
           {selected && isCases ? detail && "case:" + detail.case.id === selectedId ?
-            <SelectedCase slug={slug} c={detail.case} detail={detail} onClose={() => setSelectedId(null)} />
+            <SelectedCase key={selectedId} slug={slug} c={detail.case} detail={detail} onClose={() => setSelectedId(null)}
+              onCollapse={() => setSheetSize("collapsed")} />
             : <div className="p-4" role="status">{detailError ? "目前無法載入案件。" : "正在載入案件…"}
               <button type="button" className="c-action" onClick={() => setSelectedId(null)}>回到清單</button>
             </div>

@@ -3,11 +3,13 @@
 // Public map tools, legend and selected case details.
 
 import Link from "next/link";
+import { useRef } from "react";
 import { Icon } from "@/components/portal/Civic";
 import CaseTimeline, { ProgressSteps } from "@/components/CaseTimeline";
 import LayerPanel from "@/components/LayerPanel";
 import { SeverityTag, StatusPill } from "@/components/ui";
 import { api } from "@/lib/api";
+import { sheetSwipe } from "@/lib/atlasLayout";
 import { CATEGORY_LABEL, categoryHex, LAYERS } from "@/lib/labels";
 import type { LayerResponse, LayerStatusItem, Phase, PublicCase, PublicCaseDetail } from "@/lib/types";
 import { portalHref } from "@/lib/safeUrl";
@@ -79,10 +81,70 @@ export function LayerChips({ enabledLayers, visible, onToggle, statuses, officia
 // ── case panel ───────────────────────────────────────────────────────
 export const PORTAL_PHASES: (Phase | "all")[] = ["all", "pending", "active", "community"];
 
-export function SelectedCase({ slug, c, detail, onClose }: { slug: string; c: PublicCase; detail: PublicCaseDetail | null; onClose: () => void }) {
+export function SheetHeader({ summary, collapsed, onCollapse, onBack, onDismiss }: {
+  summary: string;
+  collapsed: boolean;
+  onCollapse: (collapsed: boolean) => void;
+  onBack?: () => void;
+  onDismiss: () => void;
+}) {
+  const start = useRef<{ id: number; x: number; y: number } | null>(null);
+  const dragged = useRef(false);
+  return <div className="atlas-sheet-head"
+    onPointerDown={e => {
+      if (!e.isPrimary || e.button !== 0) return;
+      dragged.current = false;
+      start.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      // Capture on the original button so a tap still activates that button.
+      ((e.target as Element).closest("button") ?? e.currentTarget).setPointerCapture(e.pointerId);
+    }}
+    onPointerCancel={() => { start.current = null; }}
+    onPointerUp={e => {
+      const origin = start.current;
+      if (!origin || origin.id !== e.pointerId) return;
+      start.current = null;
+      const dx = e.clientX - origin.x, dy = e.clientY - origin.y;
+      dragged.current = Math.hypot(dx, dy) > 10;
+      const action = sheetSwipe(dx, dy);
+      if (action) onCollapse(action === "collapsed");
+    }}
+    onClickCapture={e => {
+      if (e.detail && dragged.current) { e.preventDefault(); e.stopPropagation(); }
+    }}>
+    {onBack && !collapsed && <button type="button" className="atlas-sheet-back" onClick={onBack}>
+      <Icon name="back" size={19}/>回到清單
+    </button>}
+    <button type="button" className="atlas-sheet-toggle" aria-expanded={!collapsed}
+      aria-label={collapsed ? "展開災情資訊：" + summary : "收合災情資訊"} onClick={() => onCollapse(!collapsed)}>
+      {(!onBack || collapsed) && <strong>{summary}</strong>}
+      <span>{collapsed ? "展開" : "收合"}<Icon name="down" size={20}/></span>
+    </button>
+    <button type="button" className="atlas-sheet-close" aria-label="關閉災情資訊，返回地圖" onClick={onDismiss}>
+      <Icon name="close" size={23}/>
+    </button>
+  </div>;
+}
+
+export function SelectedCase({ slug, c, detail, onClose, onCollapse }: {
+  slug: string; c: PublicCase; detail: PublicCaseDetail | null; onClose: () => void; onCollapse: () => void;
+}) {
   const timeline = detail?.timeline || [];
+  const pull = useRef<{ x: number; y: number } | null>(null);
   return (
-    <div className="atlas-case flex h-full flex-col">
+    <div className="atlas-case flex h-full flex-col"
+      onTouchStart={e => {
+        const touch = e.touches[0];
+        pull.current = e.touches.length === 1 && e.currentTarget.scrollTop <= 0 &&
+          e.currentTarget.parentElement?.querySelector(".atlas-sheet-head")?.clientHeight
+          ? { x: touch.clientX, y: touch.clientY } : null;
+      }}
+      onTouchCancel={() => { pull.current = null; }}
+      onTouchEnd={e => {
+        const origin = pull.current, end = e.changedTouches[0];
+        pull.current = null;
+        if (origin && end && e.currentTarget.scrollTop <= 0 &&
+          sheetSwipe(end.clientX - origin.x, end.clientY - origin.y, true) === "collapsed") onCollapse();
+      }}>
       <div className="atlas-case-top flex justify-between gap-2 border-b px-3 py-2.5" style={{ borderColor: "var(--line)" }}>
         <span className="font-mono text-[16px] text-[var(--muted)]">{c.case_number}</span>
         <button type="button" onClick={onClose} className="af-hud-chip" aria-label="回到清單">
@@ -90,7 +152,7 @@ export function SelectedCase({ slug, c, detail, onClose }: { slug: string; c: Pu
         </button>
       </div>
       <div className="atlas-case-body px-3 py-3">
-        <div className="c-case-title">{c.title}</div>
+        <div className="c-case-title">{c.title}<span className="atlas-mobile-number">{c.case_number}</span></div>
         <div className="mt-1 flex flex-wrap items-center gap-2 text-[16px]">
           <StatusPill status={c.status} phase={c.phase} />
           <SeverityTag severity={c.severity} />

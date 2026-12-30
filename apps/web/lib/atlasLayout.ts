@@ -1,6 +1,14 @@
 import type { Map as MLMap } from "maplibre-gl";
 import { publicPinHeight, type ScreenBox } from "./pinGroups";
 
+// Ignore horizontal gestures and short movements. A longer pull is needed
+// inside scrollable content than on the dedicated handle.
+export function sheetSwipe(dx: number, dy: number, fromContent = false) {
+  if (Math.abs(dy) < (fromContent ? 60 : 32) || Math.abs(dy) < Math.abs(dx) * 1.3) return null;
+  if (dy > 0) return "collapsed";
+  return fromContent ? null : "normal";
+}
+
 // The header, action bar, safe areas and side/bottom sheet are in flow.
 // Only controls painted over the remaining canvas need local exclusions.
 export function atlasLayout(map: MLMap) {
